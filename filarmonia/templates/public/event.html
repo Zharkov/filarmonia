@@ -1,5 +1,5 @@
 {% extends "public/base.html" %}
-{% from "public/_macros.html" import event_carousel, carousel_nav, buy_button, img_src, img_dims, breadcrumbs %}
+{% from "public/_macros.html" import event_carousel, carousel_nav, buy_button, img_src, img_dims, breadcrumbs, img_focus %}
 {% from "public/_macros.html" import og_image with context %}
 {% block title %}{{ ev.seo_title or (ev.title ~ ' — ' ~ (ev.starts_at | ru_date) ~ ', Смоленск') }}{% endblock %}
 {% block description %}{{ ev.seo_description or ev.annotation or ev.description | strip_tags(180) }}{% endblock %}
@@ -124,6 +124,46 @@
         </div>
         {% endif %}
       </div>
+
+      {#- Фото и видео — внутри правой колонки для sticky-скролла -#}
+      {% set photos, videos = ev.photos, ev.videos %}
+      {% if ev.show_media and (photos or videos) %}
+        <section class="section section--inset">
+          <h2>Фото и видео</h2>
+          {% if videos %}
+            <div class="video-grid video-grid--spaced">
+              {% for v in videos %}
+                <figure class="video-figure">
+                  <div class="video-frame">
+                    {% if v.embed %}{{ v.embed | safe }}
+                    {% elif v.url %}{{ v.url | video_embed }}
+                    {% elif v.file %}<video controls preload="metadata" src="/static/uploads/{{ v.file }}"
+                                            {% if v.preview %}poster="/static/uploads/{{ v.preview }}"{% endif %}></video>{% endif %}
+                  </div>
+                  {% if v.title %}<figcaption class="hint video-figure__caption">{{ v.title }}</figcaption>{% endif %}
+                </figure>
+              {% endfor %}
+            </div>
+          {% endif %}
+          {% if photos %}
+            <div class="gallery-grid">
+              {% for p in photos %}
+                <a href="{{ p.src }}" data-photo="{{ p.src }}" data-photo-alt="{{ p.title }}">
+                  <img {{ img_src(p.src, '(max-width: 620px) 50vw, 25vw', p.crop_tag or '') }} alt="{{ p.title or ev.title }}" loading="lazy"{% if not p.has_crop %}{{ img_focus(p.focal_x, p.focal_y) }}{% endif %}>
+                </a>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </section>
+      {% endif %}
+
+      {#- О концерте — внутри правой колонки для sticky-скролла -#}
+      {% if ev.description %}
+        <section class="section section--inset">
+          <h2>О концерте</h2>
+          <div class="prose">{{ ev.description | safe }}</div>
+        </section>
+      {% endif %}
     </div>
   </div>
 
@@ -137,45 +177,6 @@
       </div>
       {{ buy_button(ev, 'btn btn--gold') }}
     </div>
-  {% endif %}
-
-  {% set photos, videos = ev.photos, ev.videos %}
-  {% if ev.show_media and (photos or videos) %}
-    <section class="section">
-      <h2>Фото и видео</h2>
-      {% if videos %}
-        <div class="video-grid video-grid--spaced">
-          {% for v in videos %}
-            <figure class="video-figure">
-              <div class="video-frame">
-                {% if v.embed %}{{ v.embed | safe }}
-                {% elif v.url %}{{ v.url | video_embed }}
-                {% elif v.file %}<video controls preload="metadata" src="/static/uploads/{{ v.file }}"
-                                        {% if v.preview %}poster="/static/uploads/{{ v.preview }}"{% endif %}></video>{% endif %}
-              </div>
-              {% if v.title %}<figcaption class="hint video-figure__caption">{{ v.title }}</figcaption>{% endif %}
-            </figure>
-          {% endfor %}
-        </div>
-      {% endif %}
-      {% if photos %}
-        <div class="gallery-grid">
-          {% for p in photos %}
-            <a href="{{ p.src }}" data-photo="{{ p.src }}" data-photo-alt="{{ p.title }}">
-              <img {{ img_src(p.src, '(max-width: 620px) 50vw, 25vw') }} alt="{{ p.title or ev.title }}" loading="lazy">
-            </a>
-          {% endfor %}
-        </div>
-      {% endif %}
-    </section>
-  {% endif %}
-
-  {#- О концерте. Список «Участвуют» убран: исполнители перечислены в фактах -#}
-  {% if ev.description %}
-    <section class="section">
-      <h2>О концерте</h2>
-      <div class="prose">{{ ev.description | safe }}</div>
-    </section>
   {% endif %}
 
   {#- Схема зала. Со встроенной схемой Яндекс Афиши вторая была бы лишней: она же и
@@ -197,15 +198,17 @@
     </section>
   {% endif %}
 
-  {#- Условия: льготы и Пушкинская карта, рядом друг с другом -#}
-  {% set show_benefits = ev.show_benefits and ev.benefits_text %}
+  {#- Условия: льготы и Пушкинская карта, рядом друг с другом. Текст льгот можно
+      не заполнять — подставится общий из «Настроек», как с Пушкинской картой -#}
+  {% set benefits_text = ev.benefits_text or settings.get('benefits_default', '<p>Льготные билеты приобретаются в кассе филармонии при предъявлении подтверждающего документа.</p>') %}
+  {% set show_benefits = ev.show_benefits and benefits_text %}
   {% if show_benefits or ev.show_pushkin %}
     <section class="section">
       <div class="event__terms {{ 'event__terms--pair' if show_benefits and ev.show_pushkin }}">
         {% if show_benefits %}
           <div class="block">
             <h2>Льготы</h2>
-            {{ ev.benefits_text | safe }}
+            {{ benefits_text | safe }}
           </div>
         {% endif %}
 

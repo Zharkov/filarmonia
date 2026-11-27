@@ -75,7 +75,7 @@ def main() -> None:
             if rel in copied:
                 continue
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(src, dst)
+            shutil.copy2(os.path.join(SRC, rel), dst)
             copied.append(rel)
 
     # Корневые файлы кода

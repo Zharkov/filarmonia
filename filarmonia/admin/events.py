@@ -10,8 +10,9 @@ from ..models import (
 from .. import utils
 from . import bp
 from .common import (
-    BAD_URL_TEXT, CONTROL_CHARS, after_save, delete_record, edited, get_or_404, keep_old_address, log, login_required,
-    paginated, publish_choice, release_files, replace_file, rich, safe_url, save, search_text, set_seo, sorted_by,
+    BAD_URL_TEXT, CONTROL_CHARS, after_save, apply_crop, delete_record, edited, focal_pair,
+    get_or_404, keep_old_address, log, login_required, paginated, publish_choice,
+    rebuild_crop, release_files, replace_file, rich, safe_url, save, search_text, set_seo, sorted_by,
     status_note, touch, unique_slug, uploaded_name,
 )
 
@@ -122,9 +123,31 @@ def event_form(event_id=None):
             # Площадка и связи лежат в других таблицах: без этого updated_at мог бы не измениться
             if ev.id:
                 ev.updated_at = utils.utcnow()
+            # Точки фокуса афиши и горизонтального фото
+            ev.poster_fx, ev.poster_fy = focal_pair(f, "poster_fx", "poster_fy")
+            ev.cover_fx, ev.cover_fy = focal_pair(f, "cover_fx", "cover_fy")
 
-            for field in ("poster", "cover"):
-                old_files += replace_file(ev, field, uploaded_name(field))
+            # Кадр горизонтального фото карточки. Афишу не кадрируем: на странице
+            # события она показывается целиком (object-fit: contain), а серверный кадр
+            # обрезал бы текст макета. Рамку афиши в панели не задают.
+            # Явное удаление: новая загрузка важнее отметки «удалить»
+            poster_loaded = uploaded_name("poster")
+            if f.get("poster_remove") and not poster_loaded:
+                old_files.append(ev.poster or "")
+                ev.poster = ""
+            else:
+                old_files += replace_file(ev, "poster", poster_loaded)
+
+            new_cover = uploaded_name("cover")
+            cover_removed = bool(f.get("cover_remove") and not new_cover)
+            if cover_removed:
+                old_files.append(ev.cover or "")
+                ev.cover = ""
+            # Кадр читается и при удалении, чтобы setattr не остались в сессии
+            cover_rect, cover_rebuild = apply_crop(
+                ev, f, "cover_crop", reloaded=bool(new_cover) or cover_removed
+            )
+            old_files += replace_file(ev, "cover", new_cover)
         except ValueError as exc:
             flash(str(exc), "error")
             return render_template("admin/event_form.html", ev=ev, unsaved=True, **_event_refs())
@@ -132,6 +155,8 @@ def event_form(event_id=None):
         moved = keep_old_address(ev, old_url, was_published)
         save(ev, "Событие сохранено." + status_note(ev, was_published) + moved)
         release_files(old_files)
+        if cover_rebuild and ev.cover:
+            rebuild_crop(ev.cover, cover_rect)
         return after_save(ev, url_for("admin.event_form", event_id=ev.id))
 
     return render_template("admin/event_form.html", ev=ev, **_event_refs())

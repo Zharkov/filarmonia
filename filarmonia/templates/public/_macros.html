@@ -1,8 +1,9 @@
 {#- Атрибуты картинки: src и, если у фото есть уменьшенные копии, srcset.
     sizes подсказывает браузеру ширину картинки на экране — по ней он выберет
-    копию 400, 800 px или оригинал и не будет качать лишнее. -#}
-{% macro img_src(url, sizes='100vw') -%}
-src="{{ url }}"{% set variants = url | srcset %}{% if variants %} srcset="{{ variants }}" sizes="{{ sizes }}"{% endif %}
+    копию 400, 800 px или оригинал и не будет качать лишнее.
+    tag — метка кадра (см. utils.crop_tag): входит в имя варианта при кропе. -#}
+{% macro img_src(url, sizes='100vw', tag='') -%}
+src="{{ url }}"{% set variants = url | srcset(tag) %}{% if variants %} srcset="{{ variants }}" sizes="{{ sizes }}"{% endif %}
 {%- endmacro %}
 
 {#- Метки картинки для соцсетей (og:image). path — адрес картинки на сайте.
@@ -19,9 +20,10 @@ src="{{ url }}"{% set variants = url | srcset %}{% if variants %} srcset="{{ var
 {%- endmacro %}
 
 {#- width и height картинки из загрузок (если фильтр image_size есть и файл читается):
-    браузер резервирует место до загрузки, и текст под картинкой не прыгает -#}
-{% macro img_dims(url) -%}
-{%- if 'image_size' is filter %}{% set size = url | image_size %}{% if size %} width="{{ size[0] }}" height="{{ size[1] }}"{% endif %}{% endif -%}
+    браузер резервирует место до загрузки, и текст под картинкой не прыгает.
+    crop — доли кадра, чтобы размеры соответствовали вырезанной области. -#}
+{% macro img_dims(url, crop=None) -%}
+{%- if 'image_size' is filter %}{% set size = url | image_size(crop) %}{% if size %} width="{{ size[0] }}" height="{{ size[1] }}"{% endif %}{% endif -%}
 {%- endmacro %}
 
 {#- Кнопка «Купить билет». С ID сеанса Яндекс Афиши скрипт открывает окно
@@ -30,17 +32,27 @@ src="{{ url }}"{% set variants = url | srcset %}{% if variants %} srcset="{{ var
 {% macro buy_button(ev, cls) -%}
 {%- if ev.sells_tickets %}<a class="{{ cls }}" href="{{ ev.ticket_url or ev.url }}"
    {%- if ev.ticket_url %} rel="noopener" target="_blank"{% endif %}
-   {%- if ev.yandex_id %} data-ya-session="{{ ev.yandex_id }}"{% endif %}>{{ icon('ticket') }} Купить билет</a>{% endif -%}
+   {%- if ev.yandex_id %} data-ya-session="{{ ev.yandex_id }}"{% if ev.ticket_url %} data-ya-direct{% endif %}{% endif %}>{{ icon('ticket') }} Купить билет</a>{% endif -%}
+{%- endmacro %}
+
+{#- Объект-позиция для картинки с object-fit: cover. Если фокус не сдвинут от центра
+    (0.5/0.5), стиль не добавляется — старые записи и записи без отметки не меняются. -#}
+{% macro img_focus(fx, fy) -%}
+{%- if fx is not none and (fx != 0.5 or fy != 0.5) -%}
+ style="object-position: {{ (fx * 100) | round | int }}% {{ (fy * 100) | round | int }}%"
+{%- endif -%}
 {%- endmacro %}
 
 {#- Карточка концерта: горизонтальное фото, плавно уходящее в тёмный фон.
     Поверх фото — дата, отметки «Пушкинская карта» и «Есть льготы», время и возраст.
     Жанр на карточке не выводится. -#}
 {% macro event_card(ev) %}
+{% set fx, fy = ev.card_focus %}
+{% set crop_rect = ev.card_crop %}
 <article class="ecard{{ ' ecard--cancelled' if ev.is_cancelled }}">
   <div class="ecard__top">
     <a class="ecard__media" href="{{ ev.url }}" tabindex="-1" aria-hidden="true">
-      {% if ev.card_image %}<img {{ img_src(ev.card_image, '(max-width: 620px) 100vw, (max-width: 1080px) 50vw, 400px') }} alt="{{ ev.title }}" loading="lazy">{% endif %}
+      {% if ev.card_image %}<img {{ img_src(ev.card_image, '(max-width: 620px) 100vw, (max-width: 1080px) 50vw, 400px', ev.cover_crop_tag or '') }} alt="{{ ev.title }}" loading="lazy"{% if not crop_rect %}{{ img_focus(fx, fy) }}{% endif %}>{% endif %}
     </a>
     {% if ev.status_label %}<div class="ecard__status ecard__status--{{ ev.status }}">{{ ev.status_label }}</div>{% endif %}
     <div class="ecard__date" aria-hidden="true">
@@ -110,7 +122,7 @@ src="{{ url }}"{% set variants = url | srcset %}{% if variants %} srcset="{{ var
 <article class="newscard {{ 'newscard--text' if not picture }}">
   {% if picture %}
     <a class="newscard__img" href="{{ item.url }}" tabindex="-1" aria-hidden="true">
-      <img {{ img_src('/static/uploads/' ~ picture, '(max-width: 860px) 100vw, 400px') }} alt="{{ item.title }}" loading="lazy">
+      <img {{ img_src('/static/uploads/' ~ picture, '(max-width: 860px) 100vw, 400px', item.crop_tag or '') }} alt="{{ item.title }}" loading="lazy"{% if not item.has_crop %}{{ img_focus(item.focal_x, item.focal_y) }}{% endif %}>
     </a>
   {% elif item.published_at %}
     <a class="newscard__img newscard__plate" href="{{ item.url }}" tabindex="-1" aria-hidden="true">
@@ -127,9 +139,10 @@ src="{{ url }}"{% set variants = url | srcset %}{% if variants %} srcset="{{ var
 {#- Строка афиши: горизонтальное фото 16:9, как в карточках на главной,
     исполнители под датой и две кнопки — покупка и страница события. -#}
 {% macro event_row(ev) %}
+{% set crop_rect = ev.card_crop %}
 <article class="eventrow{{ ' eventrow--cancelled' if ev.is_cancelled }}">
   <a class="eventrow__poster" href="{{ ev.url }}" tabindex="-1" aria-hidden="true">
-    {% if ev.card_image %}<img {{ img_src(ev.card_image, '(max-width: 620px) 100vw, 320px') }} alt="{{ ev.title }}" loading="lazy">{% endif %}
+    {% if ev.card_image %}<img {{ img_src(ev.card_image, '(max-width: 620px) 100vw, 320px', ev.cover_crop_tag or '') }} alt="{{ ev.title }}" loading="lazy"{% if not crop_rect %}{{ img_focus(ev.card_focus[0], ev.card_focus[1]) }}{% endif %}>{% endif %}
     {% if ev.age_limit %}<span class="card__age">{{ ev.age_limit }}</span>{% endif %}
   </a>
   <div>
@@ -139,8 +152,12 @@ src="{{ url }}"{% set variants = url | srcset %}{% if variants %} srcset="{{ var
     <div class="eventrow__when">
       {{ ev.starts_at | ru_date }} · {{ ev.starts_at | ru_weekday }} · {{ ev.starts_at.strftime('%H:%M') }}
     </div>
-    {% if ev.performers %}
-      <div class="eventrow__performers"><span>Исполнители:</span> {{ ev.performers | strip_tags(220) }}</div>
+    {#- Исполнители: коллективы (галочки) + текст поля, без дублей, через performers_html.
+        strip_tags — в компактной строке афиши ссылки на коллективы не нужны (есть «Подробнее»),
+        plain-текст гарантирует одну строку без переносов абзацев. -#}
+    {% set performers_line = ev | performers_html | strip_tags(220) %}
+    {% if performers_line %}
+      <div class="eventrow__performers"><span>Исполнители:</span> {{ performers_line }}</div>
     {% endif %}
     <div class="eventrow__meta">
       {{ ev.category.name if ev.category }}{% if ev.tickets_left %} · {{ ev.tickets_left }}{% endif %}

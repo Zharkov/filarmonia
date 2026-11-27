@@ -1,5 +1,5 @@
 {% extends "public/base.html" %}
-{% from "public/_macros.html" import news_card, img_src, img_dims, breadcrumbs, document_list %}
+{% from "public/_macros.html" import news_card, img_src, img_dims, breadcrumbs, document_list, img_focus %}
 {% from "public/_macros.html" import og_image with context %}
 {% block title %}{{ item.seo_title or item.title }}{% endblock %}
 {% block description %}{{ item.seo_description or item.lead or item.content | strip_tags(180) }}{% endblock %}
@@ -14,7 +14,7 @@
   <article>
     <div class="newscard__date">{{ item.published_at | ru_date }}</div>
     <h1>{{ item.title }}</h1>
-    {% if item.image and item.show_media %}<img class="article__hero" {{ img_src('/static/uploads/' ~ item.image) }}{{ img_dims('/static/uploads/' ~ item.image) }} alt="{{ item.title }}">{% endif %}
+    {% if item.image and item.show_media %}<img class="article__hero" {{ img_src('/static/uploads/' ~ item.image, '100vw', item.crop_tag or '') }}{{ img_dims('/static/uploads/' ~ item.image, (item.crop_x, item.crop_y, item.crop_w, item.crop_h) if item.has_crop else none) }} alt="{{ item.title }}"{% if not item.has_crop %}{{ img_focus(item.focal_x, item.focal_y) }}{% endif %}>{% endif %}
     {% if item.lead %}<p class="lead">{{ item.lead }}</p>{% endif %}
     <div class="prose">{{ item.content | safe }}</div>
     {% if documents %}{{ document_list(documents) }}{% endif %}
@@ -34,7 +34,7 @@
       <div class="gallery-grid">
         {% for p in photos %}
           <a href="{{ p.src }}" data-photo="{{ p.src }}" data-photo-alt="{{ p.title or item.title }}">
-            <img {{ img_src(p.src, '(max-width: 620px) 50vw, 25vw') }} alt="{{ p.title or item.title }}" loading="lazy">
+            <img {{ img_src(p.src, '(max-width: 620px) 50vw, 25vw', p.crop_tag or '') }} alt="{{ p.title or item.title }}" loading="lazy"{% if not p.has_crop %}{{ img_focus(p.focal_x, p.focal_y) }}{% endif %}>
           </a>
         {% endfor %}
       </div>

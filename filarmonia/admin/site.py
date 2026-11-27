@@ -1,4 +1,5 @@
 """Оформление: меню, документы, баннеры, перенаправления, площадки и жанры."""
+import re
 from urllib.parse import urlsplit
 
 from flask import render_template, request, redirect, url_for, flash, g, abort
@@ -20,6 +21,9 @@ BANNER_PLACES = [
     ("partners", "Лента баннеров на главной"),
     ("footer", "Подвал"),
 ]
+
+# «16:9», «1:1», «4:3» — два целых числа, каждое до 3 знаков
+BANNER_RATIO_RE = re.compile(r"[0-9]{1,3}:[0-9]{1,3}")
 
 
 # Меню
@@ -162,6 +166,16 @@ def banners():
         item.place = f.get("place") if f.get("place") in dict(BANNER_PLACES) else "partners"
         item.sort = utils.parse_int(f.get("sort"), 100)
         item.is_published = bool(f.get("is_published"))
+        # Соотношение сторон: «16:9», «1:1» — либо пусто (ширина плитки прежняя).
+        # Числа от 1 до 3 знаков: с длинным значением поле уехало бы за сетку формы.
+        ar = (f.get("aspect_ratio") or "").strip()
+        if ar and not BANNER_RATIO_RE.fullmatch(ar):
+            flash("Соотношение сторон — два числа через двоеточие, например 16:9.", "error")
+            return redirect(back)
+        item.aspect_ratio = ar
+        # Как картинка стоит в плитке: заполнить (cover) либо вписать (contain)
+        dm = f.get("display_mode", "cover")
+        item.display_mode = dm if dm in ("cover", "contain") else "cover"
         try:
             old_files = replace_file(item, "image", uploaded_name("image"))
         except ValueError as exc:

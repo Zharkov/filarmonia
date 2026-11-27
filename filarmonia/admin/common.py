@@ -1,9 +1,11 @@
 """Общее для всех разделов панели: доступ, журнал, сохранение записей, файлы."""
+import math
+import os
 import re
 from functools import wraps
 from urllib.parse import urlsplit
 
-from flask import request, redirect, url_for, flash, g, abort
+from flask import request, redirect, url_for, flash, g, abort, current_app
 
 from ..models import (
     db, User, Event, EventBadge, MediaItem, Collective, News, Page, MenuItem, Document, Banner,
@@ -209,6 +211,110 @@ def uploaded_name(field: str, kinds=("image",)) -> str:
 def rich(field: str) -> str:
     """Текст из визуального редактора — без скриптов и чужих атрибутов."""
     return utils.clean_html(request.form.get(field, ""))
+
+
+def focal_pair(form, name_x: str = "focal_x", name_y: str = "focal_y") -> tuple:
+    """Доли ширины и высоты точки фокуса картинки. Возвращает (x, y) ∈ [0; 1], по центру по умолчанию.
+    При недопустимом значении (не число или вне диапазона) — центр (0.5, 0.5)."""
+    def part(field_name: str):
+        try:
+            value = float(form.get(field_name, ""))
+        except (TypeError, ValueError):
+            return 0.5
+        return min(1.0, max(0.0, value))
+    return part(name_x), part(name_y)
+
+
+# Пресеты рамки из пикера админки; на рендер не влияют, нужны только чтобы
+# восстановить выбор редактора. Всё остальное (в том числе подставленное вместо
+# пресета) сводится к пустой строке — кадр при этом сохраняется как есть.
+CROP_RATIOS = ("16:9", "16:10", "4:3", "1:1", "3:4", "free", "full", "")
+CROP_MIN = 0.05  # рамка меньше 5 % стороны — случайность или мусор, берём весь кадр
+
+
+def crop_rect(form, prefix: str = "crop") -> tuple:
+    """Прямоугольный кадр из формы: (x, y, w, h, ratio), доли ∈ [0; 1].
+
+    Клиент рисует рамку поверх превью и шлёт доли `{prefix}_x/_y/_w/_h` и выбранный
+    `{prefix}_ratio`. Любое значение вне [0; 1] или неразобранное — мусор из формы,
+    берём полный кадр: запись обязана остаться в прежнем виде, а не превратиться в
+    полоску или уехать за край. Рамка не выходит за правый/нижний край (x + w ≤ 1,
+    y + h ≤ 1), а слишком узкая (w или h < CROP_MIN) — явная ошибка, тоже полный кадр.
+    """
+    def part(field_name: str, default: float):
+        try:
+            value = float(form.get(field_name, ""))
+        except (TypeError, ValueError):
+            return default
+        if not math.isfinite(value):
+            return None
+        return None if value < 0.0 or value > 1.0 else value
+
+    x = part(f"{prefix}_x", 0.0)
+    y = part(f"{prefix}_y", 0.0)
+    w = part(f"{prefix}_w", 1.0)
+    h = part(f"{prefix}_h", 1.0)
+    ratio = form.get(f"{prefix}_ratio", "")
+    ratio = ratio if ratio in CROP_RATIOS else ""
+    if None in (x, y, w, h) or w < CROP_MIN or h < CROP_MIN:
+        return (0.0, 0.0, 1.0, 1.0, "")
+    # round(…, 9) убирает шум вычитания: 1.0 - 0.8 = 0.19999999999999996,
+    # из-за которого один и тот же кадр давал бы разные имена вариантов
+    return (x, y, round(min(w, 1.0 - x), 9), round(min(h, 1.0 - y), 9), ratio)
+
+
+def crop_changed(old_obj, new_values, field_prefix: str = "crop") -> bool:
+    """Сдвинулся ли кадр по сравнению с записью: пересобирать копии или нет.
+
+    Пресет (ratio) не учитывается — он только для пикера и на файлы не влияет.
+    Новый объект (old_obj=None) всегда «изменён»: копии делаются при загрузке файла.
+    """
+    if old_obj is None:
+        return True
+    for index, part in enumerate(("x", "y", "w", "h")):
+        old = getattr(old_obj, f"{field_prefix}_{part}", None)
+        if old is None or abs(float(old) - float(new_values[index])) > 1e-6:
+            return True
+    return False
+
+
+def apply_crop(item, form, prefix: str = "crop", reloaded: bool = False) -> tuple:
+    """Ставит кадр из формы в поля `{prefix}_x/_y/_w/_h/_ratio` записи.
+
+    Возвращает (rect, rebuild): rect — применённый кадр, rebuild — нужно ли
+    после commit пересобрать копии (`rebuild_crop`).
+
+    `reloaded` — обложку загрузили новым файлом. Прежние доли привязаны к прежним
+    пикселям, поэтому кадр сбрасывается в полный (решение 5 плана), а пересборка
+    не нужна: `save_upload` уже сделал свежие копии полного кадра.
+    """
+    if reloaded:
+        rect = utils.FULL_CROP
+        rebuild = False
+    else:
+        rect = crop_rect(form, prefix)
+        rebuild = crop_changed(item, rect, prefix)
+    for index, part in enumerate(("x", "y", "w", "h")):
+        setattr(item, f"{prefix}_{part}", rect[index])
+    setattr(item, f"{prefix}_ratio", rect[4])
+    return rect, rebuild
+
+
+def rebuild_crop(name: str, rect) -> None:
+    """Пересобирает уменьшенные копии файла под кадр rect (доли оригинала).
+
+    Вызывается после commit: сорвётся пересборка — сайт останется на прежних
+    копиях, а не без картинок. Ошибки Pillow пишет в лог `make_variants`.
+    """
+    if not name:
+        return
+    size = utils.image_size(utils.UPLOADS_PREFIX + name)
+    if not size:
+        return
+    box = utils.crop_box(rect, size[0], size[1])
+    utils.rebuild_variants(
+        os.path.join(current_app.config["UPLOAD_FOLDER"], name), box, utils.crop_tag(rect)
+    )
 
 
 def sorted_by(query, columns: dict, default: str, default_dir: str = "asc",

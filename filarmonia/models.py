@@ -8,6 +8,7 @@ from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from . import utils as _utils
 from .utils import now_msk, utcnow
 
 db = SQLAlchemy()
@@ -44,6 +45,52 @@ class HasMedia:
     @property
     def videos(self) -> list:
         return [m for m in self.media if m.kind == "video"]
+
+
+class HasFocal:
+    """Точка фокуса главной картинки записи — доли ширины и высоты от 0 до 1.
+
+    Плитки сайта обрезают картинку (`object-fit: cover`), и лицо музыканта
+    могло оказаться отрезанным. Редактор отмечает, какую часть беречь, а шаблон
+    превращает отметку в CSS `object-position`. 0.5 — центр, картинка стоит
+    как раньше, поэтому старые записи и записи без отметки не меняются.
+    """
+
+    focal_x = db.Column(db.Float, default=0.5, nullable=False, server_default="0.5")
+    focal_y = db.Column(db.Float, default=0.5, nullable=False, server_default="0.5")
+
+
+class HasCrop:
+    """Прямоугольный кадр главной картинки записи — доли ширины и высоты от 0 до 1.
+
+    Плитки сайта обрезают картинку (`object-fit: cover`), и лицо музыканта
+    могло оказаться отрезанным. Редактор выделяет прямоугольник, а шаблон
+    превращает его в серверную копию, из которой сайт показывает именно
+    выбранную область. (0, 0, 1, 1) — полный кадр, значение по умолчанию,
+    поэтому старые записи и записи без рамки не меняются.
+    """
+
+    crop_x = db.Column(db.Float, default=0.0, nullable=False, server_default="0")
+    crop_y = db.Column(db.Float, default=0.0, nullable=False, server_default="0")
+    crop_w = db.Column(db.Float, default=1.0, nullable=False, server_default="1")
+    crop_h = db.Column(db.Float, default=1.0, nullable=False, server_default="1")
+    crop_ratio = db.Column(db.String(16), default="", nullable=False, server_default="")
+
+    @property
+    def has_crop(self) -> bool:
+        """Задан ли кадр: доли (w, h) не покрывают весь файл."""
+        return _utils.crop_is_set((self.crop_x, self.crop_y, self.crop_w, self.crop_h))
+
+    @property
+    def crop_tag(self) -> str:
+        """6 hex-символов кадра — часть имени уменьшенных копий."""
+        return _utils.crop_tag((self.crop_x, self.crop_y, self.crop_w, self.crop_h))
+
+    def crop_box(self, width: int, height: int):
+        """Пиксельные границы (l, t, r, b) кадра либо None при полном кадре."""
+        return _utils.crop_box(
+            (self.crop_x, self.crop_y, self.crop_w, self.crop_h), width, height
+        )
 
 
 # Пользователи
@@ -317,6 +364,20 @@ class Event(db.Model, HasMedia):
     slug = db.Column(db.String(300), unique=True, nullable=False)
     poster = db.Column(db.String(300), default="")  # афиша (вертикальная)
     cover = db.Column(db.String(300), default="")   # горизонтальное фото для карточки
+    # Точки фокуса (см. HasFocal). Пары две, а не одна: афиша вертикальная и фото
+    # горизонтальное обрезаются по-разному, единая отметка не спасла бы ни одну.
+    poster_fx = db.Column(db.Float, default=0.5, nullable=False, server_default="0.5")
+    poster_fy = db.Column(db.Float, default=0.5, nullable=False, server_default="0.5")
+    cover_fx = db.Column(db.Float, default=0.5, nullable=False, server_default="0.5")
+    cover_fy = db.Column(db.Float, default=0.5, nullable=False, server_default="0.5")
+    # Кадр горизонтального фото для карточки (см. HasCrop). У Event поля с префиксом
+    # cover_, потому что афиша (poster) кадрированию не подлежит — она показывается
+     # целиком (object-fit: contain), серверный кроп обрезал бы текст макета.
+    cover_crop_x = db.Column(db.Float, default=0.0, nullable=False, server_default="0")
+    cover_crop_y = db.Column(db.Float, default=0.0, nullable=False, server_default="0")
+    cover_crop_w = db.Column(db.Float, default=1.0, nullable=False, server_default="1")
+    cover_crop_h = db.Column(db.Float, default=1.0, nullable=False, server_default="1")
+    cover_crop_ratio = db.Column(db.String(16), default="", nullable=False, server_default="")
     starts_at = db.Column(db.DateTime, nullable=False, index=True)
     duration_min = db.Column(db.Integer)
     age_limit = db.Column(db.String(8), default="6+")
@@ -347,7 +408,7 @@ class Event(db.Model, HasMedia):
     # Блоки, которые редактор включает и выключает на своё усмотрение
     show_pushkin = db.Column(db.Boolean, default=False, nullable=False)
     pushkin_text = db.Column(db.Text, default="")
-    show_benefits = db.Column(db.Boolean, default=False, nullable=False)
+    show_benefits = db.Column(db.Boolean, default=True, nullable=False)
     benefits_text = db.Column(db.Text, default="")
     show_media = db.Column(db.Boolean, default=True, nullable=False)
 
@@ -396,6 +457,54 @@ class Event(db.Model, HasMedia):
         if first:
             return first.src
         return (UPLOADS_URL + self.poster) if self.poster else ""
+
+    @property
+    def card_focus(self):
+        """Точка фокуса картинки, выбранной card_image: (fx, fy)."""
+        if self.cover:
+            return self.cover_fx, self.cover_fy
+        first = next(iter(self.photos), None)
+        if first:
+            return first.focal_x, first.focal_y
+        if self.poster:
+            # Афишу в панели не кадрируют; остаётся прежняя точка фокуса из focal_picker.
+            return self.poster_fx, self.poster_fy
+        return None, None
+
+    # Кадр обложки карточки (Event не наследует HasCrop: у афиши кадра нет).
+    @property
+    def cover_has_crop(self) -> bool:
+        return _utils.crop_is_set(
+            (self.cover_crop_x, self.cover_crop_y, self.cover_crop_w, self.cover_crop_h)
+        )
+
+    @property
+    def cover_crop_tag(self) -> str:
+        return _utils.crop_tag(
+            (self.cover_crop_x, self.cover_crop_y, self.cover_crop_w, self.cover_crop_h)
+        )
+
+    def cover_crop_box(self, width: int, height: int):
+        return _utils.crop_box(
+            (self.cover_crop_x, self.cover_crop_y, self.cover_crop_w, self.cover_crop_h),
+            width, height,
+        )
+
+    @property
+    def card_crop(self):
+        """Кадр картинки card_image: (x, y, w, h, ratio) либо None при полном кадре.
+
+        Тот же порядок выбора картинки, что у card_image и card_focus: обложка,
+        иначе первое фото галереи, иначе афиша (у афиши кадра нет — None).
+        """
+        if self.cover:
+            rect = (self.cover_crop_x, self.cover_crop_y, self.cover_crop_w, self.cover_crop_h)
+            return rect + (self.cover_crop_ratio,) if _utils.crop_is_set(rect) else None
+        first = next(iter(self.photos), None)
+        if first:
+            rect = (first.crop_x, first.crop_y, first.crop_w, first.crop_h)
+            return rect + (first.crop_ratio,) if _utils.crop_is_set(rect) else None
+        return None
 
     @property
     def age_number(self):
@@ -465,8 +574,11 @@ class EventBadge(db.Model):
 
 
 # Медиагалерея
-class MediaItem(db.Model):
+class MediaItem(db.Model, HasFocal, HasCrop):
     """Фото или видео. Прикрепляется к событию, коллективу, новости или странице.
+
+    Точка фокуса одна на запись: обложкой галереи работает `file`, а `preview`
+    видео — картинка вторичная, её кадрируют по центру.
 
     Видео можно загрузить файлом либо вставить ссылкой на VK Видео, RuTube,
     Дзен, MAX — ссылка автоматически превращается в код проигрывателя.
@@ -495,7 +607,7 @@ class MediaItem(db.Model):
 
 
 # Коллективы
-class Collective(db.Model, HasMedia):
+class Collective(db.Model, HasMedia, HasFocal, HasCrop):
     """Творческий коллектив филармонии."""
 
     __tablename__ = "collectives"
@@ -525,7 +637,8 @@ class Collective(db.Model, HasMedia):
 
 
 # Новости
-class News(db.Model, HasMedia):
+class News(db.Model, HasMedia, HasFocal, HasCrop):
+    """Новость: обложка (`image`) выводится на карточках и в шапке страницы."""
     __tablename__ = "news"
 
     id = db.Column(db.Integer, primary_key=True)
@@ -602,7 +715,13 @@ class Document(db.Model):
 
 
 class Banner(db.Model):
-    """Баннер-ссылка: Госуслуги, bus.gov.ru, партнёры, Пушкинская карта."""
+    """Баннер-ссылка: Госуслуги, bus.gov.ru, партнёры, Пушкинская карта.
+
+    Плитка ленты на главной имеет общую высоту; `aspect_ratio` («16:9», «1:1»)
+    задаёт её ширину по пропорции картинки, иначе плитка остаётся прежней
+    ширины. `display_mode` — как картинка стоит в плитке: `cover` заполняет её
+    целиком (края обрезаются), `contain` вписывает картинку целиком с полями.
+    """
 
     __tablename__ = "banners"
 
@@ -611,6 +730,8 @@ class Banner(db.Model):
     image = db.Column(db.String(300), default="")
     url = db.Column(db.String(500), default="")
     place = db.Column(db.String(40), default="partners")  # partners | main | footer
+    aspect_ratio = db.Column(db.String(20), default="", nullable=False, server_default="")
+    display_mode = db.Column(db.String(20), default="cover", nullable=False, server_default="cover")
     sort = db.Column(db.Integer, default=100)
     is_published = db.Column(db.Boolean, default=True, nullable=False)
 

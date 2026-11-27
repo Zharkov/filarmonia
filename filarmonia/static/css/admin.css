@@ -166,6 +166,98 @@ a.stat:hover .stat__go, a.stat:focus-visible .stat__go { opacity: 1; }
 .thumb__actions form { margin: 6px 0 0; display: flex; gap: 4px; }
 .btn:disabled { opacity: .35; cursor: default; }
 
+/* Точка фокуса картинки: превью с маркером, клик по нему ставит отметку */
+.focal { margin-top: 8px; }
+.focal__box { position: relative; display: inline-block; max-width: 200px; cursor: crosshair;
+  line-height: 0; border: 1px solid var(--a-line); border-radius: 5px; overflow: hidden; }
+.focal__box img { display: block; max-width: 100%; }
+.focal__mark { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px;
+  border: 2px solid #fff; border-radius: 50%; background: rgba(179, 38, 30, .55);
+  box-shadow: 0 0 0 1px #b3261e; pointer-events: none; }
+
+
+/* Прямоугольный кадр картинки (макрос admin/_crop.html): превью с рамкой,
+   которую можно перетащить и изменить за 8 ручек; пресеты пропорций и плитка
+   «как это увидит посетитель». Точка фокуса (.focal) остаётся для записей
+   без кадра. */
+.crop { margin-top: 10px; }
+.crop__presets { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 10px; }
+.crop__preset {
+  min-height: 36px; padding: 6px 12px; border: 1px solid var(--a-line); border-radius: 4px;
+  background: #fff; color: var(--a-ink); font: inherit; font-size: .84rem; cursor: pointer;
+}
+.crop__preset:hover { border-color: var(--a-ink); }
+.crop__preset.is-active { background: var(--a-brick); border-color: var(--a-brick); color: #fff; }
+
+.crop__stage { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.crop__box {
+  position: relative; display: inline-block; max-width: 280px; line-height: 0; cursor: crosshair;
+  border: 1px solid var(--a-line); border-radius: 5px; overflow: hidden; background: #1e2430;
+}
+.crop__img { display: block; max-width: 100%; max-height: 280px; }
+
+/* Текущий файл поля (афиша, фото карточки): превью + отметка удаления */
+.field__current img { display: block; max-width: 160px; max-height: 160px; margin-bottom: 6px; border: 1px solid var(--a-line); border-radius: 5px; background: #1e2430; }
+.image-control [hidden] { display: none; }
+.image-control__preview {
+  display: block;
+  max-width: min(112px, 100%);
+  max-height: 100px;
+  object-fit: contain;
+  border: 1px solid var(--a-line);
+  border-radius: 5px;
+}
+.image-control__menu summary {
+  width: fit-content;
+  padding: 0 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  align-content: center;
+  min-height: 44px;
+}
+.image-control__actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.image-control .btn { width: fit-content; min-height: 44px; }
+.image-control__menu[open] > summary,
+.image-control [data-image-crop-toggle][aria-expanded="true"],
+.image-control.has-new-image [data-image-replace] {
+  background: var(--a-brick);
+  color: #fff;
+}
+.image-control__picker > :not([data-file-error]) { display: none; }
+.crop__rect {
+  position: absolute; border: 2px solid #fff; box-sizing: border-box; cursor: move;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .5); touch-action: none;
+}
+.crop__rect:focus-visible { outline: 3px solid #b9873f; outline-offset: 0; }
+.crop__rule { position: absolute; top: 0; bottom: 0; left: 33.333%; width: 33.333%;
+  border: 0 solid rgba(255, 255, 255, .35); border-left-width: 1px; border-right-width: 1px;
+  pointer-events: none; }
+.crop__rule--v { top: 33.333%; bottom: 33.333%; left: 0; right: 0; width: auto; height: auto;
+  border-left-width: 0; border-right-width: 0; border-top-width: 1px; border-bottom-width: 1px; }
+
+.crop__handle { position: absolute; width: 12px; height: 12px; border: 2px solid var(--a-brick);
+  border-radius: 2px; background: #fff; touch-action: none; }
+.crop__handle--nw { top: -6px; left: -6px; cursor: nwse-resize; }
+.crop__handle--n  { top: -6px; left: 50%; margin-left: -6px; cursor: ns-resize; }
+.crop__handle--ne { top: -6px; right: -6px; cursor: nesw-resize; }
+.crop__handle--e  { top: 50%; right: -6px; margin-top: -6px; cursor: ew-resize; }
+.crop__handle--se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+.crop__handle--s  { bottom: -6px; left: 50%; margin-left: -6px; cursor: ns-resize; }
+.crop__handle--sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.crop__handle--w  { top: 50%; left: -6px; margin-top: -6px; cursor: ew-resize; }
+/* Палец крупнее мыши: на тач-экранах ручки шире, зона касания больше 44 px */
+@media (pointer: coarse) {
+  .crop__handle { width: 22px; height: 22px; }
+  .crop__handle--nw, .crop__handle--n, .crop__handle--ne { top: -11px; }
+  .crop__handle--sw, .crop__handle--s, .crop__handle--se { bottom: -11px; }
+  .crop__handle--nw, .crop__handle--w, .crop__handle--sw { left: -11px; }
+  .crop__handle--ne, .crop__handle--e, .crop__handle--se { right: -11px; }
+  .crop__handle--n, .crop__handle--s { margin-left: -11px; }
+  .crop__handle--e, .crop__handle--w { margin-top: -11px; }
+}
+
+.crop__caption { flex: 1 1 100%; }
+
 /* Строка, открытая на правку, и форма правки */
 tr.is-editing td { background: #fff8e6; }
 .panel--editing { border-color: #e0a800; box-shadow: 0 0 0 3px #fff1c7; }
@@ -215,6 +307,7 @@ th.is-sorted .sortable__arrow { opacity: 1; color: var(--a-brick); }
 }
 .slug-input input { border-radius: 0 5px 5px 0; min-width: 0; }
 .slug-reset { margin-top: 8px; }
+.slug-reset.slug-reset--done { background: var(--a-brick); color: #fff; }
 
 /* Галочки выбора нескольких записей (коллективы в программе) */
 .picks { border: 0; padding: 0; margin-left: 0; margin-right: 0; min-width: 0; }

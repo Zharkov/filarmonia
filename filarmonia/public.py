@@ -570,7 +570,7 @@ def appeals():
         if request.form.get("back"):
             # Ошибка в форме на «Контактах»: сообщение показываем там же
             return redirect(_appeal_back())
-    pg = Page.query.filter_by(slug="internet-priemnaya").first()
+    pg = Page.query.filter_by(slug="internet-priemnaya", is_published=True).first()
     return render_template("public/appeals.html", pg=pg)
 
 

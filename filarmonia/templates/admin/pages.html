@@ -3,7 +3,7 @@
 {% block title %}Страницы{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Страницы</h1><p class="subtitle">Обязательные разделы сайта учреждения культуры</p></div>
+  <div><h1>Страницы</h1><p class="subtitle">{{ settings.get('subtitle_admin_pages') or 'Обязательные разделы сайта учреждения культуры' }}</p></div>
   <a class="btn btn--primary" href="{{ url_for('admin.page_form') }}">Создать страницу</a>
 </div>
 

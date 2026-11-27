@@ -1,6 +1,7 @@
 {% extends "admin/base.html" %}
 {% from "admin/_media.html" import media_manager %}
-{% from "admin/_form.html" import slug_field, form_actions, file_input, seo_block %}
+{% from "admin/_form.html" import slug_field, form_actions, seo_block, image_control %}
+{% from "admin/_crop.html" import crop_picker %}
 {% block title %}{{ ev.title or 'Новое событие' }}{% endblock %}
 
 {% block content %}
@@ -100,16 +101,8 @@
     </div>
 
     <div class="grid grid--3">
-      <div class="field"><label for="cover">Фото для карточки (горизонтальное, 16:9)</label>
-        {{ file_input('cover', 'cover', size='Рекомендуемый размер — 1920×1080.') }}
-        <div class="hint">Используется в карточках на главной странице и в подборках. Если не загружено, используется первое фото галереи или афиша.</div>
-        {% if ev.cover %}<img src="/static/uploads/{{ ev.cover }}" alt="" style="max-width:220px;margin-top:8px;border-radius:4px">{% endif %}
-      </div>
-      <div class="field"><label for="poster">Афиша (вертикальная, 3:4)</label>
-        {{ file_input('poster', 'poster', size='Рекомендуемый размер — 1200×1600.') }}
-        <div class="hint">Показывается на странице события.</div>
-        {% if ev.poster %}<img src="/static/uploads/{{ ev.poster }}" alt="" style="max-width:120px;margin-top:8px;border-radius:4px">{% endif %}
-      </div>
+      {{ image_control('cover', 'Обложка', 'Добавить обложку', ev.cover, 'Рекомендуемый размер — 1920×1080.', crop_picker('cover_crop', ev, '/static/uploads/' ~ ev.cover if ev.cover else '', '16:10'), 'Если обложки нет, используется первое фото галереи или афиша.') }}
+      {{ image_control('poster', 'Афиша', 'Добавить афишу', ev.poster, 'Рекомендуемый размер — 1200×1600.', context='На странице события афиша показывается целиком.') }}
       <div class="field"><label for="organizer">Организатор</label>
         <input id="organizer" type="text" name="organizer" value="{{ ev.organizer or '' }}">
       </div>
@@ -179,11 +172,12 @@
     </p>
 
     <div class="checkline">
-      <input id="show_benefits" type="checkbox" name="show_benefits" {{ 'checked' if ev.show_benefits }}>
+      <input id="show_benefits" type="checkbox" name="show_benefits" {{ 'checked' if ev.show_benefits or not ev.id }}>
       <label for="show_benefits">Показывать блок «Льготы»</label>
     </div>
     <div class="field"><textarea name="benefits_text" data-rich="small" aria-label="Текст о льготах">{{ ev.benefits_text or '' }}</textarea>
-      <div class="hint">Например: цена по пенсионному удостоверению, условия для детей до 7 лет, участникам СВО.</div></div>
+      <div class="hint">Например: цена по пенсионному удостоверению, условия для детей до 7 лет, участникам СВО.
+        Если оставить пустым, подставится общий текст из раздела «Настройки».</div></div>
 
     <div class="checkline">
       <input id="show_pushkin" type="checkbox" name="show_pushkin" {{ 'checked' if ev.show_pushkin }}>

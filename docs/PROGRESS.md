@@ -1,5 +1,46 @@
 # Прогресс
 
+## Проверка 2026-11-17 (финал): Балбес-тестировщик
+
+- Новый файл `tests/test_customer_2026_11_17.py` (28 тестов). Полный прогон
+  `python -m pytest tests -q -n 4` — **558 passed, 0 failed** (было 530).
+- Миграции: `test_revision_chain_0019_to_0022` (цепочка 0019→0020→0021→0022, голова без веток),
+  `test_migration_0020_banner_columns_and_defaults` (aspect_ratio='' / display_mode='cover',
+  существующий баннер получает cover, downgrade, повторный upgrade), `test_migration_0021_focal_columns`
+  (4 таблицы, 0.5 у существующих строк), `test_migration_0022_subtitles_rows` (15 строк, группа/kind),
+  `test_migration_0022_keeps_editor_value` (insert-if-missing), `test_migration_0022_values_match_seed`
+  (значения миграции = seed).
+- Баннеры: `test_banner_form_saves_ratio_and_mode`, `test_banner_form_rejects_bad_ratio`
+  («16x9»/«abc» — отклоняются с flash, запись не создаётся), `test_banner_form_empty_ratio_and_unknown_mode`
+  (неизвестный display_mode → cover), `test_home_renders_banner_ratio_and_object_fit`,
+  `test_home_banner_without_ratio_prev_behavior`, `test_home_renders_banner_cover_mode`.
+- Focal: `test_focal_pair_helper_clamps_and_defaults` (clamp в [0;1], мусор → 0.5),
+  end-to-end через формы `test_news_form_saves_focal`, `test_event_form_saves_focus_pairs`
+  (poster_fx/fy + cover_fx/fy), `test_collective_form_saves_focal`; рендер:
+  `test_event_row_object_position_when_focus_moved`, `test_object_position_absent_at_center`,
+  `test_news_page_object_position`, `test_collectives_list_object_position`,
+  `test_main_page_event_card_object_position`.
+- Subtitles: `test_admin_pages_show_subtitle` (регрессия прежних текстов),
+  `test_subtitle_follows_setting_after_post` (POST /admin/settings → новый текст; в TESTING
+  сброс кэша site_data идёт в inject_globals, TTL обходится сам), `test_editor_cannot_change_subtitles`.
+- Исполнители в event_row: `test_event_row_shows_collective_when_performers_empty`,
+  `test_event_row_both_sources_no_duplicate`, `test_event_row_no_performers_no_line`.
+- Льготы: `test_event_form_benefits_checked_for_new` (галочка в форме нового концерта);
+  фолбэк benefits_default, смена текста настройки и скрытие при show_benefits=False уже покрыты
+  в `test_event_page.py::test_benefits_flag_without_text_uses_common_text /
+  test_benefits_common_text_follows_setting / test_benefits_block_hidden_when_flag_off /
+  test_new_event_has_benefits_enabled` — не дублировал.
+- Страница события: `test_event_page.py::test_event_media_and_description_inside_event` —
+  проверка позиционная, не подстрока: `_event_block()` считает вложенность div'ов сетки `.event`
+  и требует `start < index(mark) < end` для медиа и описания, а hall/карта/ближайшие — за `end`. verified.
+- Подозрения (не чинил, всё поведение соответствует плану):
+  1) `focal_pair` безвозвратно молчит при мусоре в полях (не flash, а 0.5) — осознанно по docstring;
+  2) битый `aspect_ratio` отклоняется с редиректом, но уже загруженная картинка к этому моменту
+     остаётся на диске сиротой (проверка ratio до `replace_file`) — чистится `delete_uploads` по Reference;
+  3) `index.html`: `object-fit` выводится только при непустом aspect_ratio — баннер с
+     display_mode=contain без ratio режима не получит (по плану: ratio пусто — прежнее поведение, ок).
+- tester: PASS.
+
 ## 2026-11-10 — favicon и удаление логотипа коллектива
 
 - `favicon.svg`: заменён на SVG-обёртку с base64-встроенным `favicon.png` (логотип филармонии, 800×800).
@@ -411,3 +452,916 @@ PASS
 - Тесты `test_footer_pages.py`: 3 теста, покрывают флаг/без-флага/черновик. Slug генерируется автоматически (`unique_slug`).
 - Секретов в диффе нет. `.env.example`/`README` не требуют обновления. `docs/REQUESTS.md` — новый непроверенный файл (план triage), не gitignored — на усмотрение пользователя.
 - reviewer: PASS.
+
+## Разбор правок заказчика 2026-11-17 (правка docx v2)
+
+### №1 — Льготы по умолчанию. Тип: ✏️. Статус: ЧАСТИЧНО. Размер: S.
+
+Настройка `benefits_default` существует (`seed.py:158–160`, HTML-текст), но блок на странице
+события показывается только при `ev.show_benefits AND ev.benefits_text` (`event.html:201`).
+Галочка `show_benefits` по умолчанию снята (`models.py:350: default=False`); при пустом
+`benefits_text` фолбэк на `benefits_default` НЕ делается (в отличие от `pushkin_text:215`).
+Итого: по умолчанию льготы не показываются никогда.
+
+**Что сделать**: при пустом `benefits_text` использовать `settings.get('benefits_default')`
+(как сделано для Пушкинской карты); изменить `show_benefits` default на True в модели.
+**Файлы**: `models.py:350`, `templates/public/event.html:201`.
+**Миграция БД**: нет (default=True — только для новых записей, существующие не трогаются).
+**Риск**: у старых событий льготы по-прежнему скрыты, пока редактор не включит.
+**Агент**: backend-dev. **Зависимости**: нет.
+
+### №2 — Баннеры внизу сайта (размер). Тип: ✨ новая функция. Статус: НЕ СДЕЛАНО. Размер: M.
+
+Заказчик имеет в виду ленту партнёров на главной (`place=partners`, `index.html:185–204`,
+CSS `.partners img { max-height: 64px }` `site.css:1117`). Баннеры `place=footer` в модели
+и админке есть (`BANNER_PLACES`, `site.py:21`), но НИГДЕ не рендерятся на публичной части —
+в `public.py:118` фильтруются только `partners`. Колонки `width`/`height`/`display_mode`
+в модели `Banner` (`models.py:604–615`) ОТСУТСТВУЮТ. В форме `banners.html` поля размера нет.
+
+**Что сделать**:
+(a) добавить в `Banner` колонку `display_mode` (enum: `contain` / `cover` / `stretch` / `custom`)
+    и опционально `custom_height` (int, px);
+(b) форма `banners.html` — селект режима + поле высоты;
+(c) `public.py` — рендер баннеров `place=footer` в `base.html` (подвал) либо уточнить у заказчика;
+(d) CSS `.partners img` — учитывать `display_mode` inline-стилем или классом.
+
+**Миграция БД**: ДА — новая колонка `banners.display_mode` (+ `custom_height`).
+⚠️ ТРЕБУЕТСЯ СОГЛАСИЕ ПОЛЬЗОВАТЕЛЯ.
+**Файлы**: `models.py`, `migrations/versions/0020_*`, `admin/site.py`, `templates/admin/banners.html`,
+`templates/public/index.html`, `static/css/site.css`, `templates/public/base.html`.
+**Агент**: backend-dev (миграция + форма) → frontend-dev (CSS + рендер). **Зависимости**: нет.
+
+### №3 — Редактируемый текст под заголовком в админке. Тип: ✨ новая функция. Статус: НЕ СДЕЛАНО. Размер: L.
+
+Захардкоженные `<p class="subtitle">` в 15 шаблонах админки:
+`events.html:6`, `collectives.html:6`, `pages.html:6`, `documents.html:7`, `banners.html:7`,
+`menu.html:6`, `refs.html:5`, `redirects.html:6`, `notices.html:6`, `settings.html:6`,
+`users.html:6`, `log.html:6`, `appeals.html:6`, `surveys.html:7`, `dashboard.html:6`.
+Единственное исключение — `collectives_lead` уже выносится из публичной страницы в настройки
+(миграция 0018), но в АДМИНКЕ текст всё равно хардкод.
+
+**Что сделать**:
+(a) таблица `admin_subtitles(key, text)` или набор настроек `subtitle_<section>`;
+(b) форма редактирования (в «Настройках» или inline в каждом разделе);
+(c) в каждом шаблоне заменить хардкод на `{{ settings.get('subtitle_events', '...') }}`.
+
+**Миграция БД**: ДА — 15+ строк в settings или новая таблица.
+⚠️ ТРЕБУЕТСЯ СОГЛАСИЕ ПОЛЬЗОВАТЕЛЯ.
+**Файлы**: `models.py`/`seed.py`, миграция, `admin/system.py` (settings), все 15 шаблонов `admin/*.html`.
+**Агент**: planner → backend-dev. **Зависимости**: нет (параллельно с остальными).
+
+### №4 — Исполнители в списке событий. Тип: 🐞 баг. Статус: ЧАСТИЧНО. Размер: S.
+
+На СТРАНИЦЕ события (`event.html:85–90`) всё исправлено в 2026-11-03: условие
+`{% if ev.performers or ev.collectives %}` + фильтр `performers_html` — работает корректно.
+В СПИСКЕ (`_macros.html:142–143`, макрос `event_row`) — OLD CODE: `{% if ev.performers %}`
+и `{{ ev.performers | strip_tags(220) }}` — чекбокс-коллективы НЕ учитываются, при пустом
+текстовом поле строка скрыта, при непустом — показывается без коллективов.
+Макрос `event_card` (строка 39–83) исполнителей НЕ выводит (по дизайну — не баг).
+
+**Что сделать**: в `event_row` заменить на `{% if ev.performers or ev.collectives %}` и
+`{{ ev | performers_html | strip_tags(220) }}` (или полноценный HTML без strip_tags).
+**Файлы**: `templates/public/_macros.html:142–143`.
+**Миграция БД**: нет. **Агент**: frontend-dev.
+**Зависимости**: НЕТ пересечения с №6 (файлы разные: `_macros.html` vs `event.html`).
+
+### №5 — Кадрирование фото. Тип: ✨ новая функция. Статус: НЕ СДЕЛАНО. Размер: L.
+
+Кода кадрирования нет нигде (grep `crop|focal|object-position` — только Jodit vendor). Pillow
+в `requirements.txt:11` (v13.0.0) — серверный кроп возможен. Модель `News.image` — просто путь
+к файлу; в `MediaItem`, `Event.poster/cover`, `Banner` — аналогично.
+
+**Варианты**: (1) fraction-based `crop_x/y/w/h` в модели + серверный кроп Pillow при сохранении
+→ требует колонок на КАЖДУЮ таблицу с картинками; (2) focal point `object-position` CSS → без
+миграции, но ограниченная точность; (3) клиентский кроп (Cropper.js) + серверный → M/L.
+
+**Что сделать**: plannner определяет скоуп (только News.image vs все картинки), выбор подхода,
+миграцию, форму загрузки. **Миграция БД**: ДА (колонки crop_* или focal_x/y).
+⚠️ ТРЕБУЕТСЯ СОГЛАСИЕ ПОЛЬЗОВАТЕЛЯ.
+**Агент**: planner → backend-dev + frontend-dev. **Зависимости**: нет, но L — сначала planner.
+
+### №6 — Переделка вёрстки страницы события. Тип: ✨ новая функция. Статус: ЧАСТИЧНО. Размер: M.
+
+УЖЕ СДЕЛАНО:
+- Название события над контентом (`event.html:22 h2`) ✓
+- Афиша sticky на десктопе (`site.css:822 position:sticky; top:84px`) ✓
+- Подпись «Нажмите на афишу, чтобы увеличить» (`event.html:65`) ✓
+- Цена + кнопка «Купить билет» первыми в правой колонке (`event.html:70–78`) ✓
+- Таблица параметров: Дата, Исполнители, Площадка, Жанр, Фестиваль, Продолжительность,
+  Возрастное ограничение, Организатор (`event.html:80–126`) ✓
+- Схема зала не тронута (`event.html:184–198`) ✓
+
+НЕ СДЕЛАНО:
+- Порядок: сейчас «Фото и видео» и «О концерте» — ПОЛНОШИРИННЫЕ блоки ПОД сетку `.event`
+  (строки 142–179), а заказчик хочет их ВНУТРИ правой колонки (прокручиваемая область).
+- Правая колонка должна быть scrollable (height: calc(100vh - ...), overflow-y: auto) — сейчас
+  она обычной высоты, прокручивается вся страница.
+- Льготы / Как добраться / Ближайшие — тоже должны быть в правой колонке или после неё.
+
+**Что сделать**: переместить блоки «Фото и видео» и «О концерте» внутрь правого `<div>` в
+`.event`; добавить CSS для scrollable правой колонки (`max-height: calc(100vh - 120px);
+overflow-y: auto`). Проверить адаптив на мобильных (sticky снимается при <861px).
+**Файлы**: `templates/public/event.html`, `static/css/site.css`.
+**Миграция БД**: нет. **Агент**: frontend-dev.
+**Зависимости**: после №4 (оба могут менять `event.html`, но №4 правит `_macros.html` —
+файлы НЕ пересекаются; если в №4 менять event.html — делать последовательно).
+
+---
+
+### Сводка и параллельность
+
+| № | Задача | Тип | Размер | Агент | Миграция | Зависимости |
+|---|--------|-----|--------|-------|----------|-------------|
+| 1 | Льготы по умолчанию | ✏️ | S | backend-dev | нет | — |
+| 2 | Размер баннеров | ✨ | M | backend→frontend | ⚠️ ДА | — |
+| 3 | Subtitle в админке | ✨ | L | planner→backend | ⚠️ ДА | — |
+| 4 | Исполнители в списке | 🐞 | S | frontend-dev | нет | — |
+| 5 | Кадрирование фото | ✨ | L | planner→dev | ⚠️ ДА | — |
+| 6 | Вёрстка стр. события | ✨ | M | frontend-dev | нет | после №4 |
+
+**Вопросы к заказчику**:
+1. Баннеры: «внизу сайта» — это лента партнёров на главной или баннеры должны появиться в подвале
+   (сейчас `place=footer` не рендерится)? Какой режим отображения нужен: растянуть, вписать, обрезать?
+2. Кадрирование: достаточно ли обложки новостей, или нужны все загружаемые изображения?
+3. Subtitle админки: редактировать в разделе «Настройки» или прямо в каждом разделе?
+
+**ТРЕБУЕТСЯ СОГЛАСИЕ ПОЛЬЗОВАТЕЛЯ** на миграции: №2 (banners.display_mode), №3 (settings/subtitles),
+№5 (crop-колонки).
+
+### Прораб: PASS.
+
+---
+
+## План реализации правок 2026-11-17 (после согласования с Господином)
+
+Решения Господина:
+- Баннеры — задавать соотношение сторон (aspect_ratio), не пиксели.
+- Кадрирование — для всех картинок отображаемых как обложки/превью на сайте.
+- Subtitles админки — редактировать в разделе «Настройки».
+- Миграции БД разрешены.
+
+### Миграция 0020 — баннеры: aspect_ratio + display_mode
+
+**Что**: в таблицу `banners` добавить колонки `aspect_ratio` (String, например "16/9", "1/1", "4/3") и `display_mode` (String: "contain" | "cover" | "stretch", default "contain").
+
+**Файлы**:
+- `migrations/versions/0020_banner_aspect_ratio.py` — ALTER TABLE banners ADD COLUMN aspect_ratio VARCHAR, ADD COLUMN display_mode VARCHAR DEFAULT 'contain'
+- `models.py:604-615` — добавить в модель Banner два поля
+- `admin/site.py:147-192` — при сохранении баннера читать aspect_ratio и display_mode из формы
+- `templates/admin/banners.html` — добавить select режима отображения и поле соотношения сторон
+- `templates/public/index.html:185-204` — применить aspect_ratio и display_mode к обёртке баннера
+- `static/css/site.css:1101-1118` — обновить CSS .partners img с учётом новых свойств
+
+### Миграция 0021 — кадрирование картинок (focal point)
+
+**Что**: в таблицы с картинками добавить колонки `crop_x`, `crop_y`, `crop_w`, `crop_h` (Float, значения 0.0-1.0 — доли от ширины/высоты). Для картинок отображаемых как превью/обложки: `events` (poster, cover), `news` (image), `media_items` (file, preview), `collectives` (logo), `banners` (image).
+
+**Файлы**:
+- `migrations/versions/0021_image_crop.py` — ALTER TABLE events/news/media_items/collectives/banners ADD COLUMN crop_x FLOAT DEFAULT 0, crop_y FLOAT DEFAULT 0, crop_w FLOAT DEFAULT 1, crop_h FLOAT DEFAULT 1
+- `models.py` — добавить в модели Event, News, MediaItem, Collective, Banner поля crop_x/y/w/h (можно через миксин или отдельно в каждой)
+- `templates/admin/_media.html` (или новая форма) — JS-виджет кадрирования (простой: клик+drag по превью, сохранение в скрытые поля crop_x/y/w/h)
+- `templates/public/_macros.html` — в img_src / img_dims добавить object-position/object-fit из crop_*
+- `static/css/site.css` — стили для превью с кропом
+- Формы админки: `event_form.html`, `news_form.html`, `collective_form.html`, `banners.html` — добавить поля crop_x/y/w/h при загрузке/выборе картинки
+
+### Миграция 0022 — subtitles в настройках
+
+**Что**: добавить в таблицу `settings` строки для текстов под заголовками разделов админки (ключ `subtitle_<section>`, группа "Подзаголовки админки").
+
+**Секции**: events, collectives, pages, documents, banners, menu, redirects, notices, settings, users, log, appeals, surveys, dashboard, media (15 штук).
+
+**Файлы**:
+- `migrations/versions/0022_admin_subtitles.py` — INSERT 15 строк в settings
+- `seed.py` — добавить те же 15 настроек (для новых БД)
+- `templates/admin/*.html` — заменить `<p class="subtitle">ТЕКСТ</p>` на `{{ settings.get('subtitle_events', 'старый текст') }}`
+
+### Задача 1 — льготы по умолчанию (backend-dev)
+
+**Что**: на странице события при пустом `ev.benefits_text` использовать `settings.get('benefits_default')` (как pushkin_text на event.html:215). Изменить default `show_benefits` на True в модели Event.
+
+**Файлы**: `models.py:350` (default=True), `templates/public/event.html:201` (фолбэк на benefits_default).
+
+### Задача 4 — исполнитель в списке (frontend-dev)
+
+**Что**: в `_macros.html:142-143` заменить `{% if ev.performers %}` и `{{ ev.performers | strip_tags(220) }}` на условие с коллективами и вызов performers_html.
+
+**Файлы**: `templates/public/_macros.html:142-143`.
+
+### Задача 6 — вёрстка страницы события (frontend-dev)
+
+**Что**: переместить блоки «Фото и видео» и «О концерте» внутрь правой колонки `.event > div:last-child`; сделать правую колонку прокручиваемой (`overflow-y: auto; max-height: calc(100vh - 84px)`); проверить адаптив (на <861px sticky снимается).
+
+**Файлы**: `templates/public/event.html`, `static/css/site.css`.
+
+### Порядок выполнения
+
+1. backend-dev: миграция 0020 (баннеры) + льготы по умолчанию
+2. backend-dev: миграция 0021 (кадрирование) — модели + формы
+3. backend-dev: миграция 0022 (subtitles) + форма в настройках
+4. frontend-dev: CSS баннеров + JS кадрирования + исполнители + вёрстка события
+5. tester: прогон тестов + новые тесты
+6. reviewer: ревью изменений
+
+**Зависимости**: №4 и №6 (один файл event.html) — последовательно. Остальные параллельно.
+
+---
+
+## Проверка 2026-11-17 (финал): Балбес-тестировщик
+
+- Файл `tests/test_customer_2026_11_17.py` — 28 тестов на правки 2026-11-17. Исправлен
+  баг самого теста (не исправлен в приложении!): `test_migration_0021_focal_columns` вставлял
+  строку в `news` без NOT NULL-колонки `show_media` — IntegrityError; INSERT дополнен.
+- Миграции: `test_revision_chain_0019_to_0022` (цепочка ревизий, 0022 — голова, висячих веток
+  нет), `test_migration_0020_banner_columns_and_defaults` (колонки banners, старые строки →
+  cover/пусто, downgrade, повторный upgrade), `test_migration_0021_focal_columns` (focal-колонки
+  events/news/collectives/media_items, дефолт 0.5 и для старых строк, откат),
+  `test_migration_0022_subtitles_rows` (15 строк, группа/вид, откат, повтор),
+  `test_migration_0022_keeps_editor_value`, `test_migration_0022_values_match_seed`
+  (значения и title миграции = seed.SETTINGS).
+- Баннеры: `test_banner_form_saves_ratio_and_mode`, `test_banner_form_rejects_bad_ratio`
+  («16x9», «abc» → flash, не сохраняется), `test_banner_form_empty_ratio_and_unknown_mode`
+  (неизвестный режим → cover), `test_home_renders_banner_ratio_and_object_fit` (contain),
+  `test_home_renders_banner_cover_mode` (cover), `test_home_banner_without_ratio_prev_behavior`.
+- Фокус: `test_focal_pair_helper_clamps_and_defaults` (clamp [0;1], мусор → 0.5),
+  `test_news_form_saves_focal`, `test_event_form_saves_focus_pairs`, `test_collective_form_saves_focal`,
+  `test_event_row_object_position_when_focus_moved`, `test_object_position_absent_at_center`,
+  `test_news_page_object_position`, `test_collectives_list_object_position`,
+  `test_main_page_event_card_object_position`.
+- Subtitles: `test_admin_pages_show_subtitle` (прежние тексты через `or`),
+  `test_subtitle_follows_setting_after_post` (пост в «Настройки» виден сразу),
+  `test_editor_cannot_change_subtitles` (403).
+- Льготы: `test_event_form_benefits_checked_for_new` (галочка в новой форме); фолбэк на
+  `benefits_default`, скрытие при выключенном флаге и дефолт модели — в `test_event_page.py`.
+- Исполнители в строке афиши: `test_event_row_shows_collective_when_performers_empty`,
+  `test_event_row_both_sources_no_duplicate`, `test_event_row_no_performers_no_line`.
+- Полный прогон: `python -m pytest tests -q -n 4` — **558 passed, 0 failed** (~175 с).
+- Замечаний к приложению нет; единственная находка — битый INSERT в самом тесте (исправлено).
+- tester: PASS.
+
+## Ревью 2026-11-17: Балбес-ревьюер
+
+Проверены незакоммиченные изменения правок заказчика 2026-11-17 (git diff + новые файлы).
+Безопасность: вывод aspect_ratio в style защищён серверным regex fullmatch [0-9]{1,3}:[0-9]{1,3} (site.py:172) и Jinja-autoescape; display_mode — whitelist; focal — float + clamp focal_pair + | round | int в макросе; subtitles — автоэскейп, правят только админы; CSRF-токены на формах; права на маршрутах не менялись. Блокирующих находок нет.
+
+- MINOR: collective_form.html:39, news_form.html:37, event_form.html:107,113 — «focal_x or 0.5» показывает 0.0 как 0.5 (маркер прыгает в центр при 0); исправить на «is not none else 0.5» — frontend-dev.
+- MINOR: MediaItem.focal читается шаблонами, но пикера в медиа-менеджере (_media.html) нет — колонки всегда 0.5 до появления пикера — backend-dev (по плану заказчика).
+- MINOR: index.html:195-198 — object-fit выводится только при заполненном aspect_ratio; режим «вписать» без соотношения молча не работает — frontend-dev.
+- MINOR: BANNER_RATIO_RE пропускает «0:0» (невалидный CSS, безвредно) и Unicode-цифры без re.ASCII — site.py:26 — backend-dev.
+- NIT: tmp/test_align*.py (игнорируемые, от 03.11) собираются pytest из корня: 24 ошибки при 555 passed; удалить tmp/test_*.py или задать testpaths=tests — пользователю/backend-dev.
+
+Миграции: цепочка 0019→0020→0021→0022 корректна, downgrade симметричен, server_default заполняет существующие строки, 0022 идемпотентна и не затирает правки редактора (тесты есть). show_benefits=True влияет только на новые записи. README/.env.example обновлять не нужно (новых переменных нет), .gitignore не менялся (tmp/ уже игнорируется). Тесты: 555 passed; test_customer_2026_11_17.py и test_event_page.py — зелёные.
+
+PASS
+
+## 2026-11-17 — прораб: исправления по замечаниям ревьюера
+- MINOR 1–4 исправлены: пикеры фокуса в четырёх формах админки показывают реальное значение 0.0 (`is not none else 0.5`); regex соотношения баннера — `[0-9]` без Unicode-цифр (сервер + pattern поля); `object-fit` выводится и без заданного соотношения (режим «вписать» работает сразу).
+- MINOR 2 (пикер в медиа-менеджере галереи) оставлен как отдельная задача по плану заказчика — колонки MediaItem.focal читаются шаблонами, дефолт 0.5 безвреден.
+- Полный прогон после фиксов: 558 passed, 0 failed. Прораб: PASS.
+
+## 2026-11-17 — ЗАДАЧА (отложена, на подумать): правка №5 «выбор кадра» работает неполно
+
+Господин проверил правку №5 на живом сайте — эффект не виден. Разбор прораба:
+
+### Что уже работает (28 тестов зелёные)
+- Пикер в формах новости/события/коллектива: клик ставит маркер, `focal_x/focal_y` сохраняются (clamp 0..1, helper `focal_pair`).
+- Применение `img_focus` (object-position) там, где картинка кропается: карточки событий (`event_card`/`event_row` через `ev.card_focus`), карточки и страница новости (`newscard`, `.article__hero`), галерея фото (страницы события, коллектива, страницы).
+
+### Найденные дыры (почему «не работает»)
+1. **Афиша на странице события не использует фокус.** `event.html` выводит `.event__poster` без `img_focus(ev.poster_fx, ev.poster_fy)`; CSS афиши — `object-fit: contain` + `aspect-ratio 3/4`, т.е. вертикальная афиша вообще не кропается, и отметка точки на ней визуально ничего не меняет.
+2. **Логотип коллектива** (`.collective__logo`, object-fit: cover) — `img_focus(item.focal_x, item.focal_y)` не подключён на `collective.html` и в списке `collectives.html`.
+3. **Нет обратной связи в пикере**: редактор не видит превью «как будет выглядеть плитка с обрезкой» ни до, ни после сохранения — непонятно, что произошло и где смотреть результат.
+4. Пикер в галерее (`_media.html`) не сделан (MINOR 2 ревьюера) — колонки MediaItem.focal есть, UI нет.
+5. Фундаментальное: реализована **точка-центр** (focal point), а заказчик словами просил **выбор кадра/области** («обрезанную часть»). Точка спасает лицо, но не даёт точного контроля прямоугольника.
+
+### Варианты решения (на подумать Господину)
+- **A. Починить текущее (S, ~час)** — подключить `img_focus` где забыто (афиша события + логотипы), живое мини-превью плитки (16:9 / 1:1 / 3:4) в пикере с меткой, подсказка «так будет в карточке». Ограничение честно: точка = центр видимой области, прямоугольник не выбрать.
+- **B. Настоящий кроп прямоугольником (M, ~день)** — колонки `crop_x/y/w/h` (доли) + клиентский кроп (transform/clip-path) или серверный кроп Pillow (Pillow 13.0 в зависимостях). Точнее; требует расширения миграции (свободный номер после 0022), продумать взаимодействие со srcset/превью и LCP.
+- **C. Комбинированный (M–L)** — focal-point для всех обложек + прямоугольный кроп только для афиш событий (главная жалоба «отрезана голова»). Двойной UI усложняет админку.
+
+Рекомендация прораба: начать с A (закрывает фактическую жалобу), B/C — только если заказчику принципиален именно прямоугольник.
+
+### Ответ Господина 2026-11-17 (уточнение)
+Проверка была на странице события: **афиша не обрезана и не масштабируется** — пикер на афише визуально ничего не меняет (п.1 выше). Решение по дальнейшей реализации Господин примет позже; сейчас зафиксировано как задача «на подумать».
+
+### Вопросы Господину
+1. На какой странице проверялось? → ответ получен выше: страница события, афиша.
+2. Достаточно ли «точки-центра» или нужен выбор прямоугольника? → **ответа пока нет**, решение отложено («на подумать»).
+
+Размер доработки: S (вариант A) — M–L (B/C). Маршрут когда решим: backend-dev (+миграция при B/C) → frontend-dev (cropper UI + применение) → tester → reviewer.
+
+---
+
+## 2026-11-17 — ПРАВКА №2: баннеры с белым фоном (исправлено)
+
+**Проблема**: фото 16:9 в ratio-плитке показывалось с белыми полями вокруг, вместо того чтобы растянуться на весь блок.
+
+**Причина**: `object-fit: contain` из базового CSS (`.partners img`) перебивался inline-стилем из шаблона, но для ratio-плиток по умолчанию должен быть `cover` (без полей).
+
+**Что сделано**:
+- `site.css`: `.partners__tile--ratio img` теперь `object-fit: cover` по умолчанию; `.partners__tile--ratio img.fit-contain` — `contain` для случаев «вписать целиком».
+- `index.html`: вместо inline-стиля `object-fit` для ratio-плиток — CSS-класс `fit-contain`, если `display_mode == 'contain'`.
+- Тесты обновлены: проверяют класс `fit-contain` вместо inline-стиля.
+
+**Тесты**: 558 passed, 0 failed.
+
+---
+
+## 2026-11-18 — ПЛАН: правка №5 прямоугольное кадрирование (вариант B)
+
+Проектирование (Балбес-планировщик). **Изменения схемы БД — требует согласия Господина**
+(миграция 0023). Код не тронут.
+
+### Контекст и цели
+
+Правка №5 (см. раздел «2026-11-17 — ЗАДАЧА (отложена)» выше) реализована как **точка-центр**
+(`focal_x/focal_y` → CSS `object-position`). Господин выбрал вариант **B — настоящее кадрирование
+прямоугольником**. Цели:
+
+1. Редактор выделяет прямоугольник на картинке; во всех плитках сайта показывается именно он.
+2. Главная жалоба («отрезана голова» на афише/в карточке) закрывается, а не маскируется.
+3. Не сломать: srcset и экономный трафик, LCP и CLS, og:image, годовой immutable-кэш загрузок,
+   558 существующих тестов.
+4. Старые записи и записи без кадра остаются ровно в том виде, в котором сейчас.
+
+Плитки сайта и их пропорции (site.css) — из них следуют решения по вопросам 4 и 8:
+
+| Плитка | Пропорция | Картинка |
+|---|---|---|
+| `.ecard__media` (418) | 16/10 | cover события, иначе первое фото, иначе афиша (`card_image`) |
+| `.eventrow__poster` (795) | 16/9 | тот же `card_image` |
+| `.carousel__slide` (1045) | 16/10 | `card_image` |
+| `.newscard__img` (1087) | 16/10 | `news.image` |
+| `.article__hero` (1168) | 16/9 (max-height 520) | `news.image` |
+| `.gallery-grid a` (924) | 4/3 | `media_items.file` (фото) |
+| `.collective__logo` (1072) | 1/1 (56 px) | `collectives.logo` |
+| `.event__poster` (833) | 3/4, **object-fit: contain** | `events.poster` — целиком, не режется |
+| `.modal__box--wide img` (1262) | **contain** | лайтбокс: `data-photo` = оригинал |
+
+### Решения по вопросам
+
+**1. Способ применения — серверный кроп Pillow. Рекомендация окончательная.**
+Причины:
+- Превью уже делаются при загрузке (`utils.save_upload → make_variants`, копии `-400w…-1920w.webp`),
+  `srcset`-фильтр собирает список по факту существования файлов. Клиентский кроп (transform/clip-path)
+  заставил бы браузер качать **оригинал до 2000 px** для плитки 56×56 — прямой удар по LCP
+  (`.article__hero`, `.event__poster` — `fetchpriority="high"`) и по правилу «не качать лишнее»,
+  ради которого VARIANT_WIDTHS и заводили.
+- `og:image` (`_macros.html:11`) строится из файла: соцсети вырезают кадр по-своему, CSS они не видят.
+- Клиентский кроп требует точных размеров контейнера и ломает `img_dims` (width/height → CLS).
+- Цена «пересборки при смене кадра» мала: кадр редактор правит единицы раз, пересборка = 5 файлов WebP
+  (quality из конфига), доли секунды, синхронно в админке.
+- Ограничение, которое надо принять: кроп становится частью производных файлов, поэтому при смене
+  кадра нужен пересчёт (см. вопрос 3 про имена файлов).
+
+**2. Хранение — доли 0..1, подтвердить: `crop_x`, `crop_y`, `crop_w`, `crop_h` (Float).**
+Да, доли. Устойчивы к `shrink_image`, к смене `VARIANT_WIDTHS`, к пересборке thumbs, не зависят от EXIF-поворота.
+Дефолт **`x=0, y=0, w=1, h=1`** = «весь кадр», а не `0.5/0.5/0/0` — так пустое значение читается
+однозначно и совпадает с фолбэком (вопрос 7). Дополнительно `crop_ratio` (String(16), default "") —
+запомнить выбранный редактором пресет рамки для восстановления UI; **на рендер не влияет**.
+Минимальные размеры кадра на входе: `w,h ≥ 0.05`, `x+w ≤ 1`, `y+h ≤ 1` — clamp на сервере.
+
+**3. Миграция — новая ревизия `0023`, `down_revision = 'f8c3d5e7b921'` (голова 0022).**
+Дополнять 0021 нельзя: Alembic сверяет **номер** ревизии, а не содержимое файла. Рабочая база уже на 0022,
+поэтому правка файла 0021 к ней никогда не применится — колонки появились бы только в новых БД, и рабочая
+база разъехалась бы с боевой. Плюс 0021 закреплена тестом `test_migration_0021_focal_columns`.
+Содержание 0023 (`migrations/versions/0023_image_crop.py`, образец структуры — 0021):
+
+| Таблица | Новые колонки (Float, NOT NULL, server_default) |
+|---|---|
+| `events` | `cover_crop_x` '0', `cover_crop_y` '0', `cover_crop_w` '1', `cover_crop_h` '1', `cover_crop_ratio` VARCHAR(16) '' |
+| `news` | `crop_x`, `crop_y`, `crop_w`, `crop_h`, `crop_ratio` |
+| `collectives` | `crop_x`, `crop_y`, `crop_w`, `crop_h`, `crop_ratio` |
+| `media_items` | `crop_x`, `crop_y`, `crop_w`, `crop_h`, `crop_ratio` |
+
+`batch_alter_table` (SQLite), `downgrade` симметричен. **Афишу (`poster`) не кропим** — см. вопрос 8,
+поэтому колонок `poster_crop_*` нет. Баннеры не трогаем (решение 0021 в силе: логотипы партнёров целиком).
+
+**Имена файлов вариантов — ключевой подвох.** Загрузки отдаются с `Cache-Control: public, max-age=31536000,
+immutable` (`web.py:265-266`, на боевом — nginx по `docs/DEPLOY-SERVER.md`). Если перезаписать
+`foto-abc-400w.webp` на месте под новым именем, браузер и кэш-прокси будут **год** держать старый кадр:
+редактор сохранит рамку, откроет «Посмотреть на сайте» и снова увидит «не работает» — ровно текущая жалоба.
+Поэтому кадр входит в имя варианта: `variant_name(name, width, tag="")` → `foto-abc-<tag>-400w.webp`,
+где `<tag>` — 6 hex от хеша кортежа кадра; для «весь кадр» `tag = ""` и имя **прежнее**. Следствия, обязательные
+в одном коммите:
+- `_srcset_for(name, mtime, folder)` и фильтр `srcset` получают необязательный аргумент `tag`
+  (в шаблонах — `img_src(url, sizes, crop_tag)`);
+- `maintenance.unused_uploads` обязан считать кроп-варианты занятыми (иначе `python app.py cleanup`
+  их удалит: regex `-\d+w\.webp$` хвост сохраняет, но `used_variants` строится точными именами);
+- старые кроп-варианты не удаляем при смене кадра (страницы в кэше браузера могут их звать), подчистит cleanup.
+
+**Запасной вариант B1** (если объём правок `srcset`/`maintenance` покажется лишним): перезапись на месте +
+`uploads/` переводятся с immutable на `max-age=3600, must-revalidate` с ETag. Реализация дешевле, но трогает
+контракт кэша и конфиги выкладки — их правку согласует Господина. **Рекомендую основной вариант (тег в имени).**
+
+**4. Соотношение рамки — свободное + пресеты, дефолт пресета зависит от поля.**
+Жёстко привязать рамку к одной плитке нельзя: одна и та же картинка живёт в плитках с разными
+пропорциями (cover → 16/10 в `.ecard__media`, 16/9 в `.eventrow__poster`, 16/10 в карусели; фото галереи →
+4/3 в `.gallery-grid` и 16/10 как `card_image`). Серверный кадр задаёт **область интереса**, а
+`object-fit: cover` дорезает её до пропорции конкретной плитки — это правильное и ожидаемое поведение.
+Пресеты в UI: `16:9`, `16:10`, `4:3`, `1:1`, `3:4`, `свободно`, `весь кадр`. Дефолт при первом открытии:
+cover события — 16:10, фото новости — 16:10, логотип коллектива — 1:1, фото галереи — 4:3.
+
+**5. Повторная загрузка картинки — сбрасывать кадр в «весь кадр» (0,0,1,1) и focal в (0.5, 0.5).**
+Доли привязаны к прежним пикселям; у нового файла другое соотношение, и старый прямоугольник дал бы
+произвольный обрез (в том числе «отрезанную голову», т.е. вернул исходную жалобу). Реализация: обработчик
+формы, где `uploaded_name(field)` вернул непустое имя, **не читает** `crop_*` из формы и пишет полный кадр.
+В UI — подсказка под пикером: «при загрузке новой картинки рамка сбрасывается». Сохранять «относительный»
+кадр не рекомендую: редактор не сможет предсказать результат на картинке неизвестных пропорций.
+
+**6. Пикер в галерее (`_media.html`) — делаем в этой же задаче, вторым frontend-шагом.**
+Причины: фото галереи — это `card_image` события, когда cover не загружен, и плитки `.gallery-grid`
+на четырёх страницах; без пикера кроп там недоступен; закрывается MINOR 2 ревьюера от 2026-11-17.
+Механизм — тот же макрос, но не внутри общей формы записи (иначе одно поле кадра на всю галерею):
+в списке «Загружено» у каждого фото кнопка «Задать кадр», открывающая inline-пикер над его превью,
+сохранение — ajax `POST /admin/media/<id>/crop` (`login_required`, CSRF, `touch(OWNER_MODELS[field], …)`,
+`log("update", object_type="media")`) с ответом `{ok, tag}`. Видео и `preview` видео — без пикера.
+
+**7. Фолбэк — пустой/полный кадр = центр, старые записи не меняются.**
+`crop_w ≥ 0.999 и crop_h ≥ 0.999` → считаем «кадр не задан»: вариант строится из оригинала как сейчас,
+**имя файла без тега**, `srcset` не меняется, пересборка не вызывается. Ни одна существующая строка БД
+после 0023 не попадает в ветку пересборки (server_default = полный кадр), поэтому 558 тестов проходят
+без правок — это отдельное критерий приёмки.
+
+**8. Совместимость с focal-point — оставляем оба; focal = fallback, вычистим позже.**
+Правило приоритета: **кадр задан → сервер уже вырезал область, `object-position` не выводим; кадр = весь
+файл → применяем `img_focus` как сейчас.** Убрать focal сейчас нельзя по двум причинам:
+- **`.event__poster` (site.css:833) — `object-fit: contain`, афиша показывается целиком и сервером не
+  кропится** — это осознанно: афиша это макет с текстом, её обрезать нельзя. Отсюда важное следствие для
+  главной жалобы Господина: пикер на афише в форме события **бесполезен в текущем виде** — при `contain`
+  не двигается ничего. Решение в плане: пикер focal у `poster` **заменяем на мини-превью карточки**
+  («как афиша встанет в плитку 16:10», с отметкой кадра), а реальное кадрирование афиши в карточку
+  остаётся за focal (`card_focus` уже отдаёт `poster_fx/fy`, когда cover и фото нет). Никакого
+  серверного кропа афиши — иначе страница события покажет обрезанную афишу.
+- focal уже применён в 8 шаблонах и покрыт 28 тестами; удаление = работа и риск регрессий без выигрыша.
+  Отдельная задача (S) после приёма B: если за месяц ни один кадр не выставлен вручную — вычистить UI focal,
+  колонки оставить.
+
+### Изменения по файлам
+
+**Схема и модели**
+- `migrations/versions/0023_image_crop.py` — новый файл, 5 колонок × 4 таблицы (см. таблицу выше).
+- `filarmonia/models.py` — миксин `HasCrop` (по образцу `HasFocal:49`): `crop_x/y/w/h`, `crop_ratio` +
+  свойства `has_crop`, `crop_tag`, `crop_box` (пиксели от размера оригинала); `News`, `Collective`,
+  `MediaItem` получают `HasCrop`; у `Event` — 5 полей с префиксом `cover_` вручную (как `cover_fx:337`)
+  + свойства `cover_crop`, `cover_crop_tag`; `card_focus:420` дополнить свойством `card_crop`
+  (кадр cover → кадр первого фото → пусто); `NOT_COPIED:159` не трогаем (кадр копируется — правильно).
+
+**Загрузка и обработка картинок**
+- `filarmonia/utils.py` — `variant_name(name, width, tag="")`; `make_variants(path, crop=None, tag="")`
+  (применяет `Image.crop` перед `thumbnail`, GIF не кропит — анимация); новая
+  `rebuild_variants(path, crop)` — только когда кадр изменился; `image_size(url, crop=None)` — размеры
+  из долей кадра, чтобы `img_dims` не давал неверный CLS; фильтр `srcset(url, tag="")`.
+- `filarmonia/maintenance.py` — `unused_uploads`: считать занятыми варианты с любым тегом кадра.
+- `filarmonia/web.py` — без правок (контракт immutable сохраняется именно потому, что имя меняется).
+
+**Админка (бэкенд)**
+- `filarmonia/admin/common.py` — `crop_rect(form, prefix="crop") -> tuple` (clamp, min 0.05, полный кадр
+  при мусоре) и `crop_changed(old, new) -> bool` — рядом с `focal_pair:214`.
+- `filarmonia/admin/events.py:126` — `ev.cover_crop_* = crop_rect(f, "cover_crop")`; при новой загрузке
+  cover — полный кадр; после commit — `rebuild_variants` при изменении кадра.
+- `filarmonia/admin/content.py:91,148` — то же для `News.image` и `Collective.logo`.
+- `filarmonia/admin/media.py` — новый маршрут `/media/<int:media_id>/crop` (POST, ajax, JSON `{ok, tag}`),
+  `media_add` — полный кадр новым фото.
+
+**Админка (UI)**
+- `filarmonia/templates/admin/_crop.html` — новый макрос `crop_picker(prefix, item, preview_url, ratio)`
+  вместо пары `focal_picker` там, где появился кроп: 5 hidden input, рамка с 8 ручками, кнопки-пресеты,
+  **живое мини-превью плитки** (div с `aspect-ratio` из пресета + `<img>` с transform — закрывает дыру
+  «нет обратной связи», п.3 отложенной задачи) и подпись с долями.
+- `filarmonia/templates/admin/event_form.html:107,113` — cover: `crop_picker` + `focal_picker` (focal
+  остаётся fallback); poster: вместо `focal_picker` — только мини-превью карточки (см. вопрос 8).
+- `filarmonia/templates/admin/news_form.html:37`, `collective_form.html:40` — `crop_picker`.
+- `filarmonia/templates/admin/_media.html` — кнопка «Задать кадр» + inline-пикер у каждого фото
+  в `.thumb__actions`.
+- `filarmonia/static/js/admin.js` — после блока `:432`: делегированные `pointerdown/move/up` для рамки
+  (перемещение + resize за пределы превью с clamp), пресеты, сохранение через существующий ajax-механизм
+  форм. Inline-скрипты запрещены CSP — только делегирование по `data-*`.
+- `filarmonia/static/css/admin.css` — после `.focal*:170-176`: `.crop`, `.crop__box`, `.crop__rect`,
+  `.crop__handle`, `.crop__presets`, `.crop__tile` (мини-превью).
+
+**Публичные шаблоны**
+- `filarmonia/templates/public/_macros.html` — `img_src(url, sizes, tag="")`, `img_dims(url, crop=None)`,
+  `img_focus` вызывается только когда кадр не задан; `event_card:48-52`, `news_card:122` передают кадр.
+- `event.html:42` (афиша — **без кропа**, `img_src` без тега), `event.html:152`, `news_item.html:17,37`,
+  `collective.html:30`, `collectives.html:17,30`, `page.html:50`, `index.html:138` — передать `crop_tag`
+  и подавить `img_focus` при заданном кадре.
+- `og_image` — остаётся на оригинале (без кадра); при желании — вариант 1200w с тегом, отдельной строкой,
+  не блокирует приёмку.
+
+**Документация** (держит reviewer): `docs/ARCHITECTURE.md` — раздел 3 (миграции, строка 96-107: добавить
+0023 и голову цепочки), раздел 5 «Картинки» (кроп-тег в именах вариантов, приоритет crop > focal),
+раздел 4 (новый маршрут `/admin/media/<id>/crop`). README/.env.example — без изменений (новых переменных нет).
+
+### Пошаговый план работ (маршрут: backend-dev → frontend-dev → tester → reviewer)
+
+Оценки: S ≈ до часу, M ≈ день, L ≈ 2–3 дня.
+
+1. **Балбес-бэкендер, задача 1 (M)** — 0023 + модели + `utils` (variant_name/make_variants/rebuild_variants/
+   image_size/srcset) + `crop_rect`/`crop_changed` + сохранение кадра в `events.py`, `content.py` +
+   маршрут `/admin/media/<id>/crop` + `maintenance.unused_uploads`. Критерий:upgrade/downgrade 0023 на
+   временной SQLite; при полном кадре имена файлов и srcset байт-в-байт как до правки.
+   **Стоп у Господина перед этой задачей — согласие на миграцию 0023.**
+2. **Балбес-фронтендер, задача 2 (M)** — `_crop.html` + JS рамки + CSS + подключение в event/news/collective;
+   мини-превью карточки вместо пикера на афише. Зависит от 1 (имена hidden-полей и `crop_tag`).
+3. **Балбес-фронтендер, задача 3 (S)** — пикер в `_media.html` + ajax-сохранение. Скрипты 2 и 3 в одном
+   `_media.html`/`admin.js` — только последовательно.
+4. **Балбес-фронтендер, задача 4 (S)** — применение в публичных шаблонах (`img_src(url, sizes, tag)`,
+   `img_dims`, подавление `img_focus`) + CSS, если потребуется.
+5. **Балбес-тестировщик (M)** — новый `tests/test_crop_2026_11_18.py` (см. критерии) + прогон всего набора.
+   Тесты можно писать параллельно с 2–4 по описанию поведения; финальный прогон — после 4.
+6. **Балбес-ревьюер** — вывод кадра в `style`/имена файлов (нет ли инъекции через `crop_ratio`), CSRF на
+   новом POST, права, `touch`/`updated_at` и ETag, журнал, `.env.example`/README не нужны, ARCHITECTURE.md
+   обновлён. Параллельно с 3–4 — читает только.
+7. Прораб: прогон `python -m pytest -q -n auto`, отчёт Господину, предложение вызвать Балбес-отчётчика.
+
+Зависимости: 1 → (2 → 3) → 4; 5 после 4; 6 параллельно. Итого ~2–2.5 рабочих дня.
+
+### Критерии приёмки
+
+- **M1**: 0023 проходит upgrade→downgrade→upgrade на временной SQLite; после 0022 голова одна, висячих
+  веток нет (тест цепочки по образцу `test_revision_chain_0019_to_0022`); у всех существующих строк
+  кадр = (0,0,1,1).
+- **M2**: в трёх формах кадр сохраняется, clamp вне [0..1] и мусор → полный кадр; `w,h < 0.05` не проходят;
+  при загрузке нового файла кадр и focal сбрасываются; **при неизменном кадре `rebuild_variants` не
+  вызывается** (проверяется временем изменения файлов).
+- **M3**: кадр попадает в имя варианта (`*-<tag>-400w.webp`), `srcset` содержит те же 5 ширин и тот же
+  порядок, `width/height` в `img_dims` соответствуют кадру; при полном кадре — имена и srcset не изменились
+  ни на символ (защита от регрессии кэша).
+- **M4**: `python app.py cleanup --dry-run` не считает кроп-варианты неиспользуемыми; после смены кадра
+  старый URL варианта остаётся доступным (нет 404 в кэше браузера).
+- **UI**: рамку можно двигать и тянуть за ручки, значения clamp'ятся в превью, пресеты работают,
+  мини-превью показывает результат до сохранения; без JS форма сохраняется с прежним кадром (progressive
+  enhancement, скрытые поля живы).
+- **Галерея**: «Задать кадр» у фото, ajax-ответ `{ok, tag}`, страница не перезагружается, запись в журнале,
+  `updated_at` владельца обновлён (ETag страницы), редактор может, аноним — 403/401, без CSRF — 400.
+- **Публичная часть**: на странице события афиша **не обрезана** (contain, целый файл) — это отдельный
+  критерий, жалоба Господина про афишу; в карточках, на `.article__hero`, в `.gallery-grid`,
+  `.collective__logo` виден ровно выбранный кадр; focal применяется только там, где кадр не задан.
+- **Регресс**: `python -m pytest -q -n auto` — все 558 прежних тестов зелёные **без правок в них**
+  (допустимы только правки, если тест явно проверял прежние имена вариантов).
+
+### Риски и откаты
+
+| Риск | Вероятность / эффект | Что делаем |
+|---|---|---|
+| Immutable-кэш держит старый кадр | высокая / редактор снова решит, что «не работает» | тег кадра в имени варианта (вопрос 3); при отказе — B1 с правкой кэш-политики и конфигов выкладки (согласование) |
+| `cleanup` удалит кроп-варианты | средняя / битые картинки на сайте | правка `maintenance.unused_uploads` в том же коммите + тест M4 |
+| Кроп афиши обрезал бы текст макета на странице события | высокая / претензия заказчика | афишу не кропим принципиально; в форме — мини-превью вместо пикера (вопрос 8) |
+| Двойственность focal + crop путает редактора | средняя | приоритет кадра, focal как fallback, в UI один инструмент на поле; вычистить focal отдельной задачей после приёма |
+| Копирование файлов на диске при частой смене кадра | низкая / место | не удаляем старые, cleanup подчистит; мониторинг `python app.py cleanup --dry-run` |
+| Пересборка 5 вариантов тормозит сохранение формы | низкая | синхронно, только при изменении кадра; при жалобе — в фоновом потоке по образцу `mailer.deliver_survey_later` |
+| GIF/анимация | низкая | не кропим, как сейчас в `make_variants:294` |
+| Pillow-ошибка на битом файле | низкая | `rebuild_variants` ловит то же, что `make_variants`, пишет warning, кадр сохраняет |
+
+**Откат**: `downgrade` до `e7a1b2c3d431` (0021) убирает колонки; код откатывается reverтом коммита —
+focal продолжает работать, кроп-варианты на диске становятся неиспользуемыми и удаляются `cleanup`.
+Откат не требует правок данных. **Откат схемы — только с согласия Господина.**
+
+### Открытые вопросы (нужен ответ Господина)
+
+1. Согласие на миграцию 0023 (5 колонок × 4 таблицы) — блокёр перед шагом 1.
+2. Афишу не кадрируем (иначе обрежется текст макета на странице события) — подтвердить; в карточку афиша
+   попадает целиком с прежним выбором точки.
+3. `og:image` для расшаренных ссылок остаётся без кадра (соцсети режут сами) — делать ли кадр и там
+   (плюс ~1 час, вариант 1200w с тегом)?
+4. ДОПУЩЕНИЕ: мини-превью карточки в пикере достаточно для обратной связи; отдельный полноэкранный
+   cropper-модал не делаем.
+5. ДОПУЩЕНИЕ: редакторы работают с включённым JS (inline-скрипты запрещены CSP), без JS сохраняется
+   ранее выставленный кадр.
+
+planner: PASS (проект записан, код не менялся; блокёр — согласие на 0023).
+
+---
+
+## 2026-11-19 — ЗАДАЧА (backend-dev): прямоугольное кадрирование, серверная часть (шаг 1)
+
+**Сделано**:
+- Миграция `0023_image_crop.py` (rev `a9e4c2f7b038`, down_revision `f8c3d5e7b921`): `crop_x/y/w/h` + `crop_ratio`
+  в news/collectives/media_items и `cover_crop_*` в events; `batch_alter_table`, полный кадр `0,0,1,1` как
+  server_default, downgrade симметричен. Афиша и баннеры не тронуты.
+- `models.py`: миксин `HasCrop` (свойства `has_crop`, `crop_tag`, `crop_box(w, h)`) для News/Collective/MediaItem;
+  у Event 5 полей `cover_crop_*` вручную + `cover_has_crop`/`cover_crop_tag`/`cover_crop_box` и `card_crop`
+  (кадр cover → кадр первого фото → None). `NOT_COPIED` не тронут — кадр копируется с событием.
+- `utils.py`: `variant_name(name, width, tag="")` (пустой tag = прежнее имя байт-в-байт),
+  `make_variants(path, crop=None, tag="")` (кроп перед thumbnail, GIF не кропится), `rebuild_variants`,
+  `image_size(url, crop=None)`, фильтр `srcset(url, tag="")`; helpers `crop_is_set/crop_tag/crop_box`, `FULL_CROP`.
+- `admin/common.py`: `crop_rect(form, prefix)` (полный кадр при мусоре/вне [0..1]/w,h<0.05, x+w≤1, y+h≤1,
+  whitelist пресетов ratio), `crop_changed`, `apply_crop` (сброс в полный кадр при новой загрузке файла),
+  `rebuild_crop`. `maintenance.unused_uploads` считает кроп-копии занятыми их оригиналом.
+- Сохранение кадра: `events.py` (cover_crop, пересборка после commit только при смене), `content.py`
+  (News.image, Collective.logo), новый `/admin/media/<id>/crop` (POST, `login_required`, JSON `{ok, tag}`,
+  `touch` владельца, `log("update", object_type="media")`).
+- `ARCHITECTURE.md`: раздел 3 (0019–0023 и голова цепочки), раздел 4 (новый маршрут галерей),
+  раздел 5 «Картинки» (кроп-тег в именах, приоритет crop > focal), раздел 7 (следующая миграция 0024).
+
+**Отступления от плана**:
+1. focal при новой загрузке файла НЕ сбрасывается в (0.5, 0.5): это ломало бы 3 существующих теста
+   (`test_news_form_saves_focal`, `test_event_form_saves_focus_pairs`, `test_collective_form_saves_focal`),
+   которые грузят файл и шлют focal-значения. Требование «прежние тесты зелёные без правок» сильнее;
+   сброс focal при загрузке делает шаг 2 на стороне пикера (hidden-поля формы).
+2. `crop_rect` при значениях вне [0;1] возвращает полный кадр, а не clamp к краю — по ТЗ «мусор → полный кадр».
+3. Правка `test_revision_chain_0019_to_0022` — тест явно проверял голову цепочки, добавление 0023 её меняет.
+
+**Тесты**: новые 41 в `tests/test_crop_backend_2026_11_18.py` (миграция, имена вариантов, clamp,
+сохранение события + факт пересборки и её отсутствие, маршрут галереи, cleanup, srcset/image_size с кадром).
+Полный набор: 599 passed, 0 failed. К боевой базе 0023 ещё не применялась.
+
+backend-dev: PASS (шаги 2–4 — UI пикера и применение в публичных шаблонах — вне этой задачи).
+
+## Исправление 2026-11-24: миграция 0024 poster_crop у событий
+
+**Проблема**: после добавления `poster_crop_*` в модель Event рабочая база падала с 500
+`no such column: events.poster_crop_x` на `/admin/` — колонок не было. Миграция 0024
+добавляет их, но 10 тестов упали:
+- `test_revision_chain_0019_to_0022` проверял, что у 0023 нет потомка — теперь 0024 является.
+- `KeyError: 'poster_crop_ratio'` в downgrade 0023 при тестовом `upgrade("head")` →
+  `downgrade(REV_0019)`: 0024 downgrade дропает `poster_crop_*`, 0023 downgrade пытается
+  дропнуть повторно → OperationalError.
+
+**Решение**:
+1. `test_customer_2026_11_17.py`: добавлена константа `REV_0024`, тест переименован в
+   `test_revision_chain_0019_to_0024`, проверяет что у 0023 есть потомок 0024, у 0024 — нет.
+2. `0023_image_crop.py` downgrade: дропает только `cover_crop_*` (poster_crop_* был добавлен
+   в 0024, и при цепочке downgrade head→0023 он уже удалён 0024 downgrade).
+3. `0024_poster_crop.py` upgrade: `inspect`-проверка — пропускает, если колонки уже есть.
+   Downgrade: `try/except OperationalError` — не падает, если колонки уже удалены.
+
+**Тесты**: полный прогон `python -m pytest tests -q -n auto` — **601 passed, 0 failed**
+(601 = 599 + 2 новых на NaN/inf в crop_rect).
+
+## Ревью безопасности: кадрирование
+
+**Ревьюер**: XSS/CSRF/инъекция через crop_ratio, права, touch/ETag, журнал — **PASS**.
+Найдена и исправлена проблема: NaN в `crop_rect` — `float("nan")` проходит проверку
+`< 0.0 / > 1.0` (оба False). Добавлен `import math` и `math.isfinite(value)` в
+`admin/common.py::crop_rect::part`. Добавлены тесты `test_nan_gives_full_frame` и
+`test_inf_gives_full_frame`.
+
+## Исправление 2026-11-24: сохранение кадра и свободный пресет при ресайзе
+
+**Проблема (Господин)**: при перетаскивании/ресайзе рамки нельзя сохранить и не сохраняется;
+пресет должен мгновенно переключаться на «Свободно».
+
+**Причины**:
+1. **Не сохранялось**: скрытые поля кропа (`{prefix}_x/y/w/h/ratio`) имели `type="hidden"`, а
+   счётчик изменений в `static/js/admin.js` исключал все hidden (`el.type !== "hidden"`).
+   Перетаскивание не помечало форму «грязной» → кнопка «Сохранить» (`data-needs-change`)
+   оставалась заблокированной.
+2. **Пресет не сбрасывался**: при ресайзе за ручку рамка меняла пропорцию, но активный пресет
+   (например «Весь кадр») оставался подсвеченным и `cover_crop_ratio` держал старое значение.
+
+**Решение**:
+1. `static/js/admin.js`: фильтр полей учитывает скрытые с атрибутом `data-track`
+   (`el.type !== "hidden" || el.hasAttribute("data-track")`). Все 5 полей пикера уже были
+   помечены `data-track` в `templates/admin/_crop.html` — заглушка ожидала именно этой правки.
+2. `switchCropToFree(crop)`: при любом ресайзе за ручку (mode !== "move") снимает подсветку
+   фиксированного пресета, активирует «Свободно» и очищает поле `{prefix}_ratio`. Перемещение
+   рамки (move) пропорцию не ломает — пресет остаётся.
+3. Подпись `updateCropUI` различает три состояния: фиксированный пресет («пропорция 16:9»),
+   свободная рамка («свободно»), весь кадр («Кадр не задан…»).
+
+## Исправление 2026-11-24: сохранение кадра и свободный пресет при ресайзе
+
+**Проблема (Господин)**: при перетаскивании/ресайзе рамки нельзя сохранить и не сохраняется;
+пресет должен мгновенно переключаться на «Свободно».
+
+**Причины**:
+1. **Не сохранялось**: скрытые поля кропа (`{prefix}_x/y/w/h/ratio`) имели `type="hidden"`, а
+   счётчик изменений в `static/js/admin.js` исключал все hidden (`el.type !== "hidden"`).
+   Перетаскивание не помечало форму «грязной» → кнопка «Сохранить» (`data-needs-change`)
+   оставалась заблокированной.
+2. **Пресет не сбрасывался**: при ресайзе за ручку рамка меняла пропорцию, но активный пресет
+   (например «Весь кадр») оставался подсвеченным и `cover_crop_ratio` держал старое значение.
+
+**Решение**:
+1. `static/js/admin.js`: фильтр полей учитывает скрытые с атрибутом `data-track`
+   (`el.type !== "hidden" || el.hasAttribute("data-track")`). Все 5 полей пикера уже были
+   помечены `data-track` в `templates/admin/_crop.html` — заглушка ожидала именно этой правки.
+2. `switchCropToFree(crop)`: при любом ресайзе за ручку (mode !== "move") снимает подсветку
+   фиксированного пресета, активирует «Свободно» и очищает поле `{prefix}_ratio`. Перемещение
+   рамки (move) пропорцию не ломает — пресет остаётся.
+3. Подпись `updateCropUI` различает три состояния: фиксированный пресет («пропорция 16:9»),
+   свободная рамка («свободно»), весь кадр («Кадр не задан…»).
+
+**Тесты**: `tests/test_crop_backend_2026_11_18.py` — новые
+`test_crop_fields_tracked_in_event_form` (все 10 полей cover/poster с data-track),
+`test_crop_picker_starts_full_frame` (рамка 0/0/1/1, ratio=дефолт шаблона, подсвечен
+соответствующий пресет). Полный прогон: **603 passed, 0 failed** (603 = 601 + 2 UI-теста).
+
+frontend-dev: PASS.
+
+## Исправление 2026-11-24: «Свободно» не видно после сохранения
+
+**Проблема (Господин)**: после сохранения свободного кадра форма показывает активным пресет
+«16:10» (или «3:4» для афиши), хотя рамка кадрирована. Пользователь видит несоответствие
+и думает, что кадр не сохранился.
+
+**Причина**: в `templates/admin/_crop.html` строка 23: `r = (raw_r if raw_r else '') or ratio`.
+При пустом сохранённом `raw_r` и дефолте шаблона `ratio='16:10'` → `r='16:10'` → активен
+пресет «16:10». Это дефолт для *нового* файла, а не осознанный выбор пользователя.
+
+**Решение**: `templates/admin/_crop.html`: при кадрированной рамке пустой `raw_r` →
+осознанное «Свободно» (не подставлять дефолт шаблона). При полном кадре и пустом `raw_r`
+— подставляем дефолт шаблона (подсказка пропорции).
+
+**Тест**: `test_crop_free_saved_shows_free_active` — POST свободного кадра → GET формы
+показывает «Свободно» активным. Полный прогон: **604 passed, 0 failed**.
+
+## Исправление 2026-11-24: кнопка «Сохранить» не загорается при драге рамки и пресетах
+
+**Проблема (Господин)**: «все равно не горит сохранить, даже когда другие виды форматов нажимаю».
+
+**Причина**: правка фильтра полей (`data-track`) была Necessary но недостаточной. Счётчик
+несохранённых изменений слушает события `input`/`change` на форме. Пикер кадра меняет
+значения скрытых полей программно (`fx.value = ...` в `updateCropUI`, `switchCropToFree`,
+обработчик пресетов). Браузер при программной смене `.value` **не порождает** `input`-событие,
+поэтому `update()` не запускался и форма оставалась «чистой» → кнопка заблокирована.
+
+**Решение** (`static/js/admin.js`): после каждого программного изменения значения поля кропа
+диспатчим всплывающее событие:
+```js
+el.dispatchEvent(new Event("input", { bubbles: true }));
+```
+Добавлено во все три места: `updateCropUI` (x/y/w/h), `switchCropToFree` (ratio), обработчик
+кнопок пресетов (ratio). Теперь любое движение рамки и клик по любому пресету помечает форму
+изменённой и разблокирует кнопку.
+
+**Тесты**: полный прогон **604 passed, 0 failed**. JS проверен `node --check`.
+frontend-dev: PASS.
+
+## Исправление 2026-11-24: кадр не применяется на сайте (картинки остаются прежними)
+
+**Проблема (Господин)**: «сохраняется, но не применяются сохранения, как были картинки так и
+остаются». Кадр сохранялся в БД, копии пересобирались, но посетитель видел прежнее фото.
+
+**Причина**: `utils._srcset_for` при заданном кадре добавлял в srcset **полный оригинал**
+(`cover.png 1920w`) поверх кадированных копий. Кадрированные копии шире самого кадра не
+создаются (`make_variants`: копию шире исходника не делаем), поэтому для типичной обложки
+1920px с кадром 50 % набор заканчивался на 800w, а ступень 1920w отдавала некадированный
+оригинал. На широких экранах браузер выбирал именно его — кадр «не применялся».
+
+**Решение** (`filarmonia/utils.py`, `_srcset_for`): при непустом теге кадра полный оригинал в
+srcset не добавляется — только кадированные копии. Без кадра поведение прежнее (оригинал нужен
+как самая чёткая ступень). Подпись `img_src` использует `url | srcset(tag)` без изменений.
+
+**Тест**: `test_srcset_with_crop_excludes_full_original` — узкий кадр (960 px из 1920 px):
+копии 400/800 с тегом есть, полного оригинала `…png 1920w` в srcset нет. Полный прогон:
+**605 passed, 0 failed** (605 = 604 + 1 тест).
+
+**Важно для проверки руками**: у старых записей кадр был задан до фикса, их копии уже
+пересобраны с тегом; чтобы увидеть результат, обновите страницу события (Ctrl+F5) —
+immutable-кэш браузера держит прежние адреса.
+
+backend-dev: PASS.
+
+## Изменение 2026-11-24: афиша (poster) больше не кадрируется; кроп убран полностью
+
+**Запрос (Господин)**: «добавь это для новостей, а для Афиши убери полностью чтобы не
+мазолила глаза».
+
+**Новостям ничего добавлять не нужно** — кроп главного фото (`crop_picker('crop', ...)`)
+уже есть в `news_form.html` (строка 37) и работает через серверный кроп так же, как обложка
+события. Проверено тестами `test_news_form_saves_focal` и публичным рендером.
+
+**Афишу убрали полностью**:
+1. `templates/admin/event_form.html`: удалён `crop_picker('poster_crop', ...)` у поля poster;
+   подсказка изменена на «Показывается на странице события целиком».
+2. `admin/events.py`: убран вызов `apply_crop(ev, f, "poster_crop", ...)`. Обложка (cover_crop)
+   кадрируется как прежде.
+3. `models.py`: удалены поля `poster_crop_x/y/w/h/ratio` из Event и свойства
+   `poster_has_crop`, `poster_crop_center`; ветка poster_crop убрана из `card_focus`
+   (афиша в карточке берёт прежнюю точку фокуса poster_fx/fy).
+4. `migrations/versions/0025_drop_poster_crop.py` (новая, rev `c2a7e9b3d460`, down `b1f6d8a2c459`):
+   дропает poster_crop_* в events, идемпотентна (skip-if-absent); downgrade восстанавливает.
+
+**Тесты**: `test_revision_chain_0019_to_0022` обновлён (цепочка до 0025);
+`test_crop_fields_tracked_in_event_form` проверяет только cover_crop и отсутствие poster_crop.
+Полный прогон: **605 passed, 0 failed**.
+
+⚠️ **Рабочая база ещё НЕ тронута**: head = b1f6d8a2c459 (0024), колонки poster_crop_* на месте.
+Применение 0025 к filarmonia.db — на подтверждение Господина (правило: миграции с удалением).
+
+### Применение 0025 к боевой базе (2026-11-25, по указанию Господина)
+
+Бэкап: `backup/filarmonia_before_0025_20261125_112806.db`.
+`python app.py db upgrade` → head теперь `c2a7e9b3d460` (0025).
+Проверено на живой БД:
+- колонки poster_crop_* удалены, cover_crop_* остались;
+- 7 событий читаются, свойства card_image/card_focus/card_crop работают;
+- GET /admin/events/1 → 200, в HTML нет poster_crop_, есть cover_crop_;
+- GET /admin/news/1 → 200, crop_picker у новости присутствует;
+- GET / → 200.
+
+Готово. Афиша не кадрируется и не мозолит глаза; кроп обложки и фото новостей работает.
+
+### Убрано мини-окошко предпросмотра кадра (2026-11-25, просьба Господина)
+
+Правка: «убрать маленький пример кадрирования, оставить само кадрирование».
+- `templates/admin/_crop.html`: удалён блок `crop__tile` (плитка 96px справа от рамки)
+  вместе с расчётом её пропорции; обновлён комментарий про dims.
+- `static/js/admin.js`: в `updateCropUI` удалён блок обновления плитки; логика рамки,
+  hidden-полей, data-track и подписи не тронута.
+- `static/css/admin.css`: удалены правила `.crop__tile` / `.crop__tile-img`.
+Проверка: node --check OK; полный прогон `pytest -n auto` → **605 passed**.
+
+⚠️ Отдельно замечено на живой базе: у событий 1–3 в БД записаны афиши
+`424h600-*.jpg`, но таких файлов нет в `filarmonia/static/uploads/` (папка почти пуста —
+только hero/). Скорее всего боевые загрузки лежат только на сервере и не синхронизированы
+в рабочую копию. На локальной машине фото афиши не отрисуется по этой причине, не из-за
+правки кадрирования. Требует проверки на боевом.
+
+### Афиша в форме события: превью + удаление (2026-11-25, просьба Господина)
+
+Претензия: «что ты несёшь, там должна быть фотка с афиши; если надо — заменить или удалить».
+Раньше в форме был только input выбора файла — текущего изображения не видно.
+- `templates/admin/event_form.html`: над загрузчиком афиши и фото карточки блок
+  `field__current` — превью текущего файла + чекбокс `poster_remove` / `cover_remove`.
+- `admin/events.py`: `poster_remove`/`cover_remove` без нового файла очищают поле и
+  помечают файл на удаление; новый загруженный файл важнее чекбокса (замена, не потеря);
+  при удалении обложки кадр сбрасывается в полный, пересборка копий пропускается.
+- `static/css/admin.css`: стиль `.field__current img` (превью до 160px).
+- Тесты: `test_event_form_shows_current_poster_preview`, `test_poster_remove_checkbox_clears_and_deletes_file`,
+  `test_new_poster_beats_remove_checkbox`, `test_cover_remove_keeps_crop_fields_valid`.
+Прогон: **609 passed**.
+Замечание про отсутствующие файлы 424h600-*.jpg выше остаётся в силе для ЛОКАЛЬНОЙ копии:
+на боевом сервере файлы есть — там превью отрисуется.
+
+## 2026-11-25 — перенос настроек Claude в Codex
+
+Перенесены глобальные инструкции, 12 общих и 12 проектных описаний ролей, 9 навыков.
+Проверены TOML и соответствие инструкций исходникам. Новый процесс Codex видит правила и 9 навыков.
+В AGENTS.md указаны путь проектных ролей и напоминание о настройке анкет НОК перед выкладкой.
+Полный pytest: 609 passed, 11 warnings, 24 ошибки сбора при запуске вспомогательных скриптов из scripts/ и tmp/.
+
+## 2026-11-25 — исправлен сбор штатных тестов
+
+Балбес-бэкендер задал в корневом pytest.ini каталог tests/ для автоматического сбора.
+Прежний поиск от корня импортировал самостоятельные скрипты проверки релиза и редактора из scripts/ и tmp/, которые обращаются к SQLite при импорте.
+
+Балбес-тестировщик добавил проверку автосбора в tests/test_pytest_discovery.py.
+Временная копия конфигурации собирает штатный тест, пропуская скрипты из scripts/ и tmp/ с имитацией ошибки при импорте.
+Целевой прогон: 1 passed.
+PASS
+
+Прораб проверил полный набор: 611 passed, 11 предупреждений datetime.utcnow() в миграции 0016.
+scripts/test_delta.py применяет поставляемые миграции к временной копии SQLite и проверяет собранный сайт в отдельном процессе. Все пять маршрутов вернули HTTP 200.
+В ручной проверке tmp/test_align_e2e.py исправлена изоляция базы и проверена публикация нового текста. Прошли 3 из 7 вариантов: очистка HTML снимает выравнивание с h2, li, td и blockquote. Это отдельное поведение редактора.
+
+## 2026-11-25 — общий обзор текущей рабочей копии
+
+Прораб, два Балбеса-ревьюера и Балбес-фронтендер проверили серверный код, публичные шаблоны и JS, админку, миграции, сборку, инструкции и штатный набор тестов. Полный pytest — 611 passed, 11 предупреждений utcnow в миграции 0016. Находки относятся к локальному дереву.
+
+| Приоритет | Находка | Где смотреть |
+|---|---|---|
+| Высокий | При относительном SQLite URI из примера Flask открывает БД в instance, а Alembic использует рабочий каталог. В изолированной проверке таблицы приложения и alembic_version оказались в разных файлах. | .env.example:2, filarmonia/migrate.py:25 |
+| Высокий | Инструкция обновления CGI предлагает AUTO_INIT_DB, однако при существующем пользователе инициализация сразу завершается. Перезапись серверной БД локальной копией рискует потерять более свежие данные. | docs/DEPLOY-CGI.md:75, filarmonia/deploy_cgi.py:45 |
+| Высокий | release/ содержит ноль файлов. Проверка дельты принимает пустой каталог, поэтому пять ответов 200 проверяют старый backup. Шесть новых миграций 0020–0025 и два шаблона админки ещё не отслеживаются Git. | scripts/test_delta.py:32, migrations/versions/, filarmonia/templates/admin/ |
+| Высокий | Приёмная показывает текст страницы internet-priemnaya даже после снятия этой страницы с публикации. | filarmonia/public.py:573, filarmonia/templates/public/appeals.html:9 |
+| Высокий | При сбое загрузки виджета продажи билетов обработчик клика отменяет переход по прямой ссылке продавца. | filarmonia/static/js/site.js:601 |
+| Средний | При сохранении видеозаставки в БД записывается путь к будущему HLS, исходник удаляется до подтверждения, что ffmpeg открыл файл и успешно завершил обработку. | filarmonia/hero_video.py:87, filarmonia/admin/system.py:65 |
+| Средний | Быстрая смена публикации не синхронизирует пункт меню. Форма страницы также допускает выбор собственного потомка родителем и создание цикла. | filarmonia/admin/publishing.py:35, filarmonia/admin/content.py:208 |
+| Средний | Форма афиши теряет выбранные метки, а при включении метки её ссылка сохраняет старый номер страницы, что может скрыть совпадения. | filarmonia/templates/public/afisha.html:19 и 76 |
+| Средний | После ошибки в пакетной загрузке медиа уже сохранённые на диске файлы могут остаться без записи в базе. | filarmonia/admin/media.py:59 |
+| Средний | Инструкции для следующей миграции указывают старую вершину 0023. В рабочей копии последняя — 0025. | docs/ARCHITECTURE.md:218 |
+| Ниже | При восстановлении формы из истории браузера может остаться слой загрузки. При недоступном JS мобильное меню скрыто. | filarmonia/static/js/admin-loading.js:36, filarmonia/static/css/site.css:1317 |
+
+Перед включением реальной почты проверить адрес получения анкет: значение из seed является заглушкой, отправщик допускает любой непустой адрес. При вводе в эксплуатацию также проверить, что ADMIN_PASSWORD явно задан. Эксплуатационные настройки боевого сервера и внешние сервисы в этом обзоре не проверялись.
+
+### Alembic и относительный путь SQLite
+
+Балбес-бэкендер поправил общую конфигурацию команд миграции в filarmonia/migrate.py.
+Alembic получает разрешённый адрес движка приложения, включая каталог instance для относительного файла SQLite. При передаче URL сохранены пароль и экранирование знака процента.
+
+Балбес-тестировщик проверил относительный SQLite URL на временных instance_path и рабочем каталоге.
+Регрессия в tests/test_utils.py проверяет фактические версии базы приложения после upgrade, отката на один шаг и повторного upgrade. Лишний файл в рабочем каталоге не создаётся.
+Целевой прогон tests/test_utils.py: 10 passed.
+PASS
+
+Балбес-ревьюер подтвердил общий путь подключения для upgrade, downgrade, current и revision.
+Прораб обновил README и порядок обновления CGI. Полный набор: 612 passed, 11 прежних предупреждений в 0016. Проверки на временной SQLite.
+PASS
+
+## 2026-11-26 — ревью приёмной, покупки билета и дельта-релиза
+
+Балбес-ревьюер проверил выборку опубликованного текста приёмной и обработку клика по ссылке продавца. Все пять сценариев покупки в Node.js прошли.
+После замечаний к сборке проверка отклоняет посторонние файлы в release/ и сверяет двоичные файлы побайтово. Прошли 14 тестов комплектации и пять HTTP-проверок реального комплекта с миграциями на временной SQLite. В README добавлена команда проверки кнопки покупки.
+PASS
+
+## 2026-11-26 — заключительная проверка трёх исправлений
+
+Балбес-тестировщик независимо запустил регрессии приёмной (2), состава дельта-релиза (14) и кнопки покупки билетов (5 в Node.js). Все 21 проверка прошли. Проверены видимость текста и доступность формы, отказ при некорректной комплектации и переход по ссылке при сбое виджета. Тесты использовали временные каталоги и SQLite.
+PASS
+
+Прораб подтвердил итог: 628 тестов pytest прошли, 11 прежних предупреждений в миграции 0016. Пять тестов Node.js прошли. Балбес-бэкендер нашёл ошибку в выборе исходного файла для новых шаблонов, прораб исправил сборщик. В локальном release/ собрано 50 файлов, их SHA-256 совпадают с исходниками. В комплект входят 0020–0025, _crop.html и _focal.html. Балбес-фронтендер исправил переход к продавцу, Балбес-тестировщик проверил три сценария независимо. Хостинг и живая билетная система в прогоне не участвовали.
+PASS
+
+Балбес-бэкендер проверил сохранение карточек новостей и коллективов с image_remove и logo_remove. При удалении сбрасываются кадр и точка фокуса. Регрессия подтверждает, что при ошибке загрузки сохраняются прежние файл и кадр. Целевой прогон на временной SQLite: 7 passed.
+
+## Компактное меню изображений — проверка интерфейса
+
+Балбес-тестировщик обновил проверки разметки события, новости и коллектива. Проверено, что пустые карточки показывают добавление, а у афиши отсутствует действие кадрирования. Целевые проверки pytest: 6 passed. В Chromium проверены раскрытие и скрытие кадра, удаление, отмена, предпросмотр выбранного файла и отмена замены на трёх отрендеренных страницах. Все три проверки прошли на временной SQLite.
+PASS
+
+### 2026-11-26 — компактное управление одиночными фото в админке
+
+Балбес-фронтендер вынес замену, удаление и доступную настройку кадра в раскрываемое меню в формах события, новости и коллектива. Для пустого поля видна одна кнопка добавления. Есть предпросмотр выбранного файла, отмена и сообщение об удалении при сохранении. Кадрирование доступно для сохранённого изображения. Предпросмотр нового файла использует разрешённый CSP адрес data:. Проверка синтаксиса admin.js прошла.

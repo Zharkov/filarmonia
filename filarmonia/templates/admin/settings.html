@@ -3,7 +3,7 @@
 {% block title %}Настройки{% endblock %}
 {% block content %}
 <h1>Настройки сайта</h1>
-<p class="subtitle">Контакты, видео на главной, тексты по умолчанию.</p>
+<p class="subtitle">{{ settings.get('subtitle_admin_settings') or 'Контакты, видео на главной, тексты по умолчанию.' }}</p>
 <form method="post" enctype="multipart/form-data" style="margin-top:20px">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% for group, rows in grouped.items() %}

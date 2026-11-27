@@ -3,7 +3,7 @@
 {% block title %}Коллективы и артисты{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Коллективы и артисты</h1><p class="subtitle">Оркестры, ансамбли, солисты</p></div>
+  <div><h1>Коллективы и артисты</h1><p class="subtitle">{{ settings.get('subtitle_admin_collectives') or 'Оркестры, ансамбли, солисты' }}</p></div>
   <a class="btn btn--primary" href="{{ url_for('admin.collective_form') }}">Добавить коллектив</a>
 </div>
 

@@ -2,6 +2,97 @@
 (function () {
   "use strict";
 
+  document.querySelectorAll("[data-image-control]").forEach(function (control) {
+    var picker = control.querySelector("[data-image-picker]");
+    var file = picker.querySelector('input[type="file"]');
+    var preview = control.querySelector("[data-image-preview]");
+    var menu = control.querySelector("[data-image-menu]");
+    var toggle = control.querySelector("[data-image-menu-toggle]");
+    var replace = control.querySelector("[data-image-replace]");
+    var removeField = control.querySelector("[data-image-remove-field]");
+    var remove = removeField && removeField.querySelector("input");
+    var undo = control.querySelector("[data-image-undo]");
+    var status = control.querySelector("[data-image-status]");
+    var crop = control.querySelector("[data-image-crop]");
+    var cropToggle = control.querySelector("[data-image-crop-toggle]");
+    var original = preview.getAttribute("src");
+    var originalSet = preview.getAttribute("srcset");
+    var reader = null;
+
+    function closeCrop() {
+      if (!crop) return;
+      crop.hidden = true;
+      cropToggle.setAttribute("aria-expanded", "false");
+    }
+
+    function refresh() {
+      var removed = remove && remove.checked;
+      var selected = file.files[0];
+      control.classList.toggle("has-new-image", !!selected);
+      if (reader && reader.readyState === FileReader.LOADING) reader.abort();
+      if (selected || !originalSet) preview.removeAttribute("srcset");
+      else preview.setAttribute("srcset", originalSet);
+      if (!selected && original) preview.src = original;
+      else preview.removeAttribute("src");
+      preview.hidden = removed || !!selected || !original;
+      if (selected && !removed) {
+        reader = new FileReader();
+        reader.onload = function () {
+          preview.src = this.result;
+          preview.hidden = false;
+        };
+        reader.readAsDataURL(selected);
+      }
+      status.textContent = removed ? "Будет удалено при сохранении" : "";
+      undo.hidden = !removed && !selected;
+      undo.setAttribute("aria-label", removed ? "Отменить удаление" : "Отменить выбор файла");
+      if (menu) menu.hidden = removed;
+      if (cropToggle) cropToggle.hidden = !!selected;
+      if (removed || selected) closeCrop();
+    }
+
+    picker.classList.add("image-control__picker");
+    replace.hidden = false;
+    if (menu) menu.hidden = false;
+    if (removeField) removeField.hidden = true;
+    if (menu) menu.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || !menu.open) return;
+      menu.open = false;
+      toggle.focus();
+    });
+    closeCrop();
+    replace.addEventListener("click", function () { file.click(); });
+    file.addEventListener("change", function () {
+      if (file.files.length && remove) remove.checked = false;
+      if (menu && file.files.length) {
+        menu.open = false;
+        toggle.focus();
+      }
+      refresh();
+    });
+    if (remove) control.querySelector("[data-image-remove]").addEventListener("click", function () {
+      file.value = "";
+      file.dispatchEvent(new Event("change", { bubbles: true }));
+      remove.checked = true;
+      remove.dispatchEvent(new Event("change", { bubbles: true }));
+      menu.open = false;
+      refresh();
+      undo.focus();
+    });
+    if (cropToggle) cropToggle.addEventListener("click", function () {
+      crop.hidden = !crop.hidden;
+      cropToggle.setAttribute("aria-expanded", String(!crop.hidden));
+      if (!crop.hidden) crop.querySelector("[data-crop-rect]").focus();
+    });
+    undo.addEventListener("click", function () {
+      if (remove) remove.checked = false;
+      file.value = "";
+      file.dispatchEvent(new Event("change", { bubbles: true }));
+      (toggle || replace).focus();
+    });
+    refresh();
+  });
+
   /* Всплывающее сообщение в углу экрана: не сдвигает страницу,
      в отличие от сообщения над таблицей */
   var toast = null;
@@ -77,7 +168,7 @@
     } else if (problem) {
       notify(problem, true);
     }
-  });
+  }, true);
 
   // data-print — кнопка печати
   document.querySelectorAll("[data-print]").forEach(function (button) {
@@ -268,9 +359,11 @@
     var submitting = false;
 
     // Только поля, которые были в форме при загрузке: визуальный редактор
-    // добавляет свои служебные поля, и они не правки редактора сайта
+    // добавляет свои служебные поля, и они не правки редактора сайта.
+    // Скрытые поля обычно не считаются правкой, но поля кадра (x/y/w/h/ratio)
+    // скрыты и при этом меняются перетаскиванием рамки — они помечены data-track.
     var fields = Array.prototype.filter.call(form.elements, function (el) {
-      return el.name && el.tagName !== "BUTTON" && el.type !== "hidden";
+      return el.name && el.tagName !== "BUTTON" && (el.type !== "hidden" || el.hasAttribute("data-track"));
     });
     fields.forEach(function (el) { base.set(el, fieldValue(el)); });
 
@@ -352,6 +445,15 @@
     var hint = field.querySelector("[data-slug-hint]");
     var reset = field.querySelector("[data-slug-reset]");
     var defaultHint = hint.textContent;
+    var resetLabel = reset && reset.textContent;
+    var feedbackTimer;
+    function clearFeedback() {
+      clearTimeout(feedbackTimer);
+      if (reset) {
+        reset.textContent = resetLabel;
+        reset.classList.remove("slug-reset--done");
+      }
+    }
     var auto = !input.value;
     var timer = null;
     var seq = 0;
@@ -364,7 +466,13 @@
         use.type = "button";
         use.className = "link-btn";
         use.textContent = "Использовать «" + suggestion + "»";
-        use.addEventListener("click", function () { setSlug(suggestion); say(defaultHint); });
+        use.addEventListener("click", function () {
+          clearFeedback();
+          setSlug(suggestion);
+          input.focus();
+          say("✓ Адрес подставлен");
+          feedbackTimer = setTimeout(function () { say(defaultHint); }, 1200);
+        });
         hint.appendChild(document.createTextNode(" "));
         hint.appendChild(use);
       }
@@ -376,7 +484,7 @@
       input.dispatchEvent(new Event("change", { bubbles: true }));
     }
 
-    function check() {
+    function check(fromButton) {
       var mine = ++seq;
       var params = new URLSearchParams({
         kind: input.getAttribute("data-slug-kind"),
@@ -396,6 +504,11 @@
             say(data.taken
               ? "Адрес «" + data.wanted + "» уже используется другой записью, поэтому назначен адрес «" + data.slug + "»."
               : defaultHint);
+            if (fromButton && data.slug) {
+              reset.textContent = "✓ Адрес сформирован";
+              reset.classList.add("slug-reset--done");
+              feedbackTimer = setTimeout(clearFeedback, 1200);
+            }
           } else if (!input.value) {
             say(defaultHint);
           } else if (data.taken) {
@@ -406,10 +519,15 @@
             say(defaultHint);
           }
         })
-        .catch(function () { /* не проверили — проверит сохранение */ });
+        .catch(function () {
+          if (fromButton && mine === seq) say("Не удалось сформировать адрес. Попробуйте ещё раз.");
+        });
     }
 
     function later() {
+      ++seq;
+      clearFeedback();
+      say(defaultHint);
       clearTimeout(timer);
       timer = setTimeout(check, 300);
     }
@@ -423,9 +541,242 @@
     });
     if (reset) {
       reset.addEventListener("click", function () {
+        clearTimeout(timer);
+        clearFeedback();
+        say(defaultHint);
         auto = true;
-        check();
+        check(true);
       });
     }
   });
+
+  /* Точка фокуса картинки (макрос admin/_focal.html): клик по превью ставит
+     маркер и записывает доли ширины и высоты в скрытые поля формы.
+     Обработчик один на документ — пикеров на странице может быть несколько,
+     а встроенные скрипты запрещает CSP. */
+  document.addEventListener("click", function (e) {
+    var box = e.target.closest && e.target.closest("[data-focal-box]");
+    if (!box) return;
+    var wrap = box.closest("[data-focal]");
+    var rect = box.getBoundingClientRect();
+    if (!wrap || !rect.width || !rect.height) return;
+    var fx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    var fy = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+    Array.prototype.forEach.call(wrap.querySelectorAll("input[type=hidden]"), function (input, i) {
+      input.value = (i ? fy : fx).toFixed(3);
+    });
+    var mark = box.querySelector("[data-focal-mark]");
+    if (mark) {
+      mark.style.left = (fx * 100).toFixed(1) + "%";
+      mark.style.top = (fy * 100).toFixed(1) + "%";
+    }
+  });
+
+  /* Прямоугольный кадр картинки (макрос admin/_crop.html): перетаскивание рамки,
+     resize за ручки, пресеты соотношения. Обработчик один на документ — пикеров
+     на странице может быть несколько, а встроенные скрипты запрещает CSP. */
+  var cropState = null;
+  
+  function updateCropUI(crop, x, y, w, h) {
+    // Clamp в [0..1], min w/h ≥ 0.05
+    w = Math.max(0.05, Math.min(1 - x, w));
+    h = Math.max(0.05, Math.min(1 - y, h));
+    x = Math.max(0, Math.min(1 - w, x));
+    y = Math.max(0, Math.min(1 - h, y));
+    
+    var rect = crop.querySelector("[data-crop-rect]");
+    if (rect) {
+      rect.style.left = (x * 100) + "%";
+      rect.style.top = (y * 100) + "%";
+      rect.style.width = (w * 100) + "%";
+      rect.style.height = (h * 100) + "%";
+    }
+    
+    // Обновляем hidden inputs
+    var fx = crop.querySelector('[data-crop-field="x"]');
+    var fy = crop.querySelector('[data-crop-field="y"]');
+    var fw = crop.querySelector('[data-crop-field="w"]');
+    var fh = crop.querySelector('[data-crop-field="h"]');
+    if (fx) { fx.value = x.toFixed(4); fx.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (fy) { fy.value = y.toFixed(4); fy.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (fw) { fw.value = w.toFixed(4); fw.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (fh) { fh.value = h.toFixed(4); fh.dispatchEvent(new Event("input", { bubbles: true })); }
+
+    // Подпись с долями
+    var caption = crop.querySelector("[data-crop-caption]");
+    if (caption) {
+      var ratioInput = crop.querySelector('[data-crop-field="ratio"]');
+      var activePreset = crop.querySelector(".crop__preset.is-active[data-crop-ratio]");
+      var presetKey = activePreset ? activePreset.getAttribute("data-crop-ratio") : "";
+      var rText;
+      if (ratioInput && ratioInput.value) {
+        rText = ", пропорция " + ratioInput.value;       // фиксированный пресет 16:9 и т.п.
+      } else if (w < 0.999 || h < 0.999) {
+        rText = ", свободно";                            // рамка задана, но без фиксированной пропорции
+      } else {
+        rText = "";
+      }
+      if (w >= 0.999 && h >= 0.999) {
+        caption.textContent = "Кадр не задан: на сайте используется всё фото целиком.";
+      } else {
+        caption.textContent = "Кадр — " + Math.round(w * 100) + "% ширины и " + Math.round(h * 100) + "% высоты фото" + rText + ".";
+      }
+    }
+  }
+
+  // Пользователь потянул рамку от исходной формы — фиксированная пропорция больше
+  // не держится, поэтому переключаем подсветку на «Свободно» и обнуляем пресет.
+  // Скрытое поле ratio при этом очищается: серверный whitelist CROP_RATIOS не принимает
+  // служебные метки «free»/«full», а без рамки-пресета кадр остаётся свободным.
+  function switchCropToFree(crop) {
+    var ratioInput = crop.querySelector('[data-crop-field="ratio"]');
+    if (ratioInput && ratioInput.value) {
+      ratioInput.value = "";
+      ratioInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    Array.prototype.forEach.call(crop.querySelectorAll("[data-crop-ratio]"), function (b) {
+      var free = b.getAttribute("data-crop-ratio") === "free";
+      b.classList.toggle("is-active", free);
+      b.setAttribute("aria-pressed", free ? "true" : "false");
+    });
+  }
+  
+  document.addEventListener("pointerdown", function (e) {
+    var handle = e.target.closest && e.target.closest("[data-crop-handle]");
+    var rect = e.target.closest && e.target.closest("[data-crop-rect]");
+    if (!handle && !rect) return;
+    
+    var crop = (handle || rect).closest("[data-crop]");
+    var box = crop && crop.querySelector("[data-crop-box]");
+    if (!crop || !box) return;
+    
+    var bRect = box.getBoundingClientRect();
+    if (!bRect.width || !bRect.height) return;
+    
+    var currentX = parseFloat(crop.querySelector('[data-crop-field="x"]').value) || 0;
+    var currentY = parseFloat(crop.querySelector('[data-crop-field="y"]').value) || 0;
+    var currentW = parseFloat(crop.querySelector('[data-crop-field="w"]').value) || 1;
+    var currentH = parseFloat(crop.querySelector('[data-crop-field="h"]').value) || 1;
+    
+    cropState = {
+      crop: crop,
+      box: box,
+      mode: handle ? handle.getAttribute("data-crop-handle") : "move",
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: currentX,
+      origY: currentY,
+      origW: currentW,
+      origH: currentH
+    };
+    
+    if (handle) {
+      e.preventDefault();
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+  });
+  
+  document.addEventListener("pointermove", function (e) {
+    if (!cropState) return;
+    
+    var dx = (e.clientX - cropState.startX) / cropState.box.offsetWidth;
+    var dy = (e.clientY - cropState.startY) / cropState.box.offsetHeight;
+    var nx = cropState.origX, ny = cropState.origY, nw = cropState.origW, nh = cropState.origH;
+    
+    switch (cropState.mode) {
+      case "move":
+        nx += dx;
+        ny += dy;
+        break;
+      case "nw":
+        nx += dx; ny += dy; nw -= dx; nh -= dy;
+        break;
+      case "n":
+        ny += dy; nh -= dy;
+        break;
+      case "ne":
+        ny += dy; nw += dx; nh -= dy;
+        break;
+      case "e":
+        nw += dx;
+        break;
+      case "se":
+        nw += dx; nh += dy;
+        break;
+      case "s":
+        nh += dy;
+        break;
+      case "sw":
+        nx += dx; nw -= dx; nh += dy;
+        break;
+      case "w":
+        nx += dx; nw -= dx;
+        break;
+    }
+    
+    // Любое движение ручки меняет форму рамки — фиксируем это как «Свободно»
+    // (move только перемещает, пропорцию не ломает — пресет оставляем).
+    if (cropState.mode !== "move") {
+      switchCropToFree(cropState.crop);
+    }
+    updateCropUI(cropState.crop, nx, ny, nw, nh);
+  });
+  
+  document.addEventListener("pointerup", function () {
+    cropState = null;
+  });
+  
+  // Кнопки пресетов
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest && e.target.closest("[data-crop-ratio]");
+    if (!btn) return;
+    
+    var crop = btn.closest("[data-crop]");
+    if (!crop) return;
+    
+    var ratioKey = btn.getAttribute("data-crop-ratio");
+    var ratioInput = crop.querySelector('[data-crop-field="ratio"]');
+    if (ratioInput) {
+      ratioInput.value = ratioKey === "free" || ratioKey === "full" ? "" : ratioKey;
+      ratioInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    
+    Array.prototype.forEach.call(crop.querySelectorAll("[data-crop-ratio]"), function (b) {
+      b.classList.toggle("is-active", b === btn);
+      b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+    });
+    
+    var x = parseFloat(crop.querySelector('[data-crop-field="x"]').value) || 0;
+    var y = parseFloat(crop.querySelector('[data-crop-field="y"]').value) || 0;
+    var w = parseFloat(crop.querySelector('[data-crop-field="w"]').value) || 1;
+    var h = parseFloat(crop.querySelector('[data-crop-field="h"]').value) || 1;
+    
+    if (ratioKey === "full") {
+      updateCropUI(crop, 0, 0, 1, 1);
+    } else if (ratioKey !== "free") {
+      var parts = ratioKey.split(":");
+      var ar = parseInt(parts[0]) / parseInt(parts[1]);
+      // Вписываем рамку с нужным aspect ratio в текущую область или весь кадр
+      var maxW = 1, maxH = 1;
+      var newW = ar <= maxW / maxH ? ar * maxH : maxW;
+      var newH = ar <= maxW / maxH ? maxH : maxW / ar;
+      var cx = x + w / 2, cy = y + h / 2;
+      updateCropUI(crop, Math.max(0, cx - newW / 2), Math.max(0, cy - newH / 2), newW, newH);
+    }
+  });
+
+  /* Показ/скрытие inline-пикера кадра в галерее (кнопка «Задать кадр») */
+  document.addEventListener("click", function (e) {
+    var toggle = e.target.closest && e.target.closest("[data-crop-toggle]");
+    if (!toggle) return;
+    
+    var thumbBody = toggle.closest(".thumb__body");
+    var cropForm = thumbBody && thumbBody.querySelector("[data-crop-form]");
+    if (!cropForm) return;
+    
+    var isVisible = cropForm.style.display !== "none";
+    cropForm.style.display = isVisible ? "none" : "block";
+    toggle.textContent = isVisible ? "Задать кадр" : "Скрыть";
+  });
 })();
+

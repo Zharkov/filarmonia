@@ -1,4 +1,5 @@
 {% from "admin/_form.html" import file_input %}
+{% from "admin/_crop.html" import crop_picker %}
 {% macro media_manager(owner, owner_id, media) %}
 <section id="media" class="panel">
   <h2 style="margin-top:0">Галерея: фото и видео</h2>
@@ -73,6 +74,19 @@
                 <button class="btn btn--danger btn--sm" type="submit">Удалить</button>
               </form>
             </div>
+            {#- Inline-пикер кадра для фото (не видео): открывается по кнопке ниже.
+                Отдельная форма: кадр каждого фото свой, а не общий на галерею. -#}
+            {% if m.kind == 'photo' and m.file %}
+            <form method="post" action="{{ url_for('admin.media_crop', media_id=m.id) }}" class="thumb__crop" data-crop-form style="display:none">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {{ crop_picker('crop', m, '/static/uploads/' ~ m.file, '4:3') }}
+              <div style="display:flex;gap:6px;margin-top:8px">
+                <button class="btn btn--primary btn--sm" type="submit">Сохранить кадр</button>
+                <button class="btn btn--ghost btn--sm" type="button" data-crop-toggle>Отмена</button>
+              </div>
+            </form>
+            <button class="btn btn--ghost btn--sm" type="button" data-crop-toggle style="margin-top:6px">Задать кадр</button>
+            {% endif %}
           </div>
         </div>
       {% endfor %}

@@ -9,14 +9,27 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .coverage
+.coverage.*
 htmlcov/
-/backup/
+
 # База данных: рабочая база с содержимым сайта в репозиторий не попадает
 *.db
 *.db.bak*
 *.sqlite
 *.sqlite3
 *.db-journal
+*.db-wal
+*.db-shm
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+/instance/
+/backup/
+/backups/
+/uploads/
 
 # Загруженные через панель администратора фото, видео и документы — они живут на сервере
 # и в резервных копиях, а не в коде. Папка в репозитории остаётся пустой.
@@ -24,8 +37,7 @@ filarmonia/static/uploads/*
 !filarmonia/static/uploads/.gitkeep
 
 # Настройки окружения: ключи, пароли, адрес базы (образец — .env.example)
-.env
-.env.*
+.env*
 !.env.example
 
 # Журналы
@@ -52,7 +64,11 @@ dbstate.txt
 
 # Временные файлы и черновые скрипты прораба (проверки баз, разовые утилиты)
 /tmp/
-/scripts/check_*.py
+/scripts/check_backup.py
+/scripts/check_backup[23].py
+/scripts/check_db.py
+/scripts/check_revisions.py
+/scripts/check_upgraded.py
 /scripts/dbcheck.py
 
 # Локальная проверка: dev-сервер на рабочей базе, исходники видео и нарезка до копирования в uploads
@@ -75,12 +91,9 @@ Thumbs.db
 desktop.ini
 .sync/
 
-# Локальные настройки Claude Code
-.claude/settings.local.json
-.claude/settings.local.json.bak
-
 # Служебные папки AI-инструментов (инструкции и память агентов) — не относятся к сайту
 .koda/
+.codex/
 .tiermux/
 .claude/
 

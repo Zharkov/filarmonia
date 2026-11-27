@@ -3,7 +3,7 @@
 {% block title %}Сводка{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Сводка</h1><p class="subtitle">Текущее состояние сайта</p></div>
+  <div><h1>Сводка</h1><p class="subtitle">{{ settings.get('subtitle_admin_dashboard') or 'Текущее состояние сайта' }}</p></div>
   <a class="btn btn--primary" href="{{ url_for('admin.event_form') }}">Добавить событие</a>
 </div>
 

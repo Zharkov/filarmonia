@@ -1,6 +1,7 @@
 {% extends "admin/base.html" %}
 {% from "admin/_media.html" import media_manager %}
-{% from "admin/_form.html" import slug_field, form_actions, file_input, seo_block %}
+{% from "admin/_form.html" import slug_field, form_actions, seo_block, image_control %}
+{% from "admin/_crop.html" import crop_picker %}
 {% block title %}{{ item.name or 'Новый коллектив' }}{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -31,15 +32,7 @@
       <textarea id="description" name="description" data-rich>{{ item.description or '' }}</textarea></div>
     <div class="field"><label for="contacts">Контакты (открываются в баннере по кнопке «Контакты»)</label>
       <textarea id="contacts" name="contacts" data-rich="small">{{ item.contacts or '' }}</textarea></div>
-    <div class="field"><label for="logo">Логотип или фото</label>
-      {{ file_input('logo', 'logo', size='Рекомендуемый размер — от 800×800 (1:1).') }}
-      {% if item.logo %}
-        <div style="margin-top:8px;display:flex;align-items:center;gap:10px">
-          <img src="/static/uploads/{{ item.logo }}" alt="" style="max-width:120px">
-          <a class="btn btn--ghost btn--sm" href="{{ url_for('admin.collective_logo_delete', item_id=item.id) }}"
-             data-confirm="Удалить логотип?">✕ Удалить логотип</a>
-        </div>
-      {% endif %}</div>
+    {{ image_control('logo', 'Логотип или фото', 'Добавить логотип', item.logo, 'Рекомендуемый размер — от 800×800.', crop_picker('crop', item, '/static/uploads/' ~ item.logo if item.logo else '', '1:1')) }}
     {{ seo_block(item) }}
   </section>
 </form>

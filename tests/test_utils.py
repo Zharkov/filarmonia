@@ -84,6 +84,38 @@ def test_migrations_build_same_schema(tmp_path):
     assert diff == []
 
 
+def test_relative_sqlite_migrates_instance_database(tmp_path, monkeypatch):
+    """Штамп и последующие миграции должны попасть в файл базы приложения."""
+    from alembic.script import ScriptDirectory
+    from alembic.migration import MigrationContext
+    from flask import Flask
+    from filarmonia import migrate
+
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+    instance = tmp_path / "instance"
+    app = Flask(__name__, instance_path=str(instance))
+    app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///site.db"
+    db.init_app(app)
+
+    scripts = ScriptDirectory.from_config(migrate.alembic_config(app))
+    head = scripts.get_revision("head")
+
+    def app_revision():
+        with app.app_context(), db.engine.connect() as connection:
+            return MigrationContext.configure(connection).get_current_revision()
+
+    migrate.upgrade(app)
+    assert (instance / "site.db").is_file()
+    assert app_revision() == head.revision
+    migrate.downgrade(app, "-1")
+    assert app_revision() == head.down_revision
+    migrate.upgrade(app)
+    assert app_revision() == head.revision
+    assert not (workdir / "site.db").exists()
+
+
 def test_map_point():
     from filarmonia.utils import map_point
     # Из Яндекс Карт координаты копируются как «широта, долгота», виджету нужен обратный порядок

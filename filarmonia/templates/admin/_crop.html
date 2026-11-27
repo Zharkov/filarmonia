@@ -1,0 +1,83 @@
+{#- Прямоугольный кадр картинки (правка №5). Редактор тянет рамку поверх превью,
+    в форму уходят доли оригинала x, y, w, h ∈ [0; 1] и выбранный пресет; сервер
+    вырезает кадр из оригинала и собирает уменьшенные копии уже кадрированными.
+    Полный кадр (0, 0, 1, 1) означает «рамку не задавали» — такие записи рендерятся
+    ровно как раньше, по точке фокуса (см. _focal.html).
+    Перетаскивание рамки, ручки, пресеты и запись в поля лежат в static/js/admin.js —
+    встроенные скрипты запрещает политика безопасности (CSP).
+
+    prefix — префикс полей записи: «cover_crop» у события, «crop» у остальных. -#}
+{% macro crop_picker(prefix, item, preview_url, ratio="") %}
+{%- if preview_url -%}
+{#- У новой записи колонок кадра ещё нет (значения появятся после INSERT) —
+    берём полный кадр, чтобы деление на ноль не гуляло по разметке. -#}
+{%- set raw_x = item[prefix ~ '_x'] -%}
+{%- set raw_y = item[prefix ~ '_y'] -%}
+{%- set raw_w = item[prefix ~ '_w'] -%}
+{%- set raw_h = item[prefix ~ '_h'] -%}
+{%- set raw_r = item[prefix ~ '_ratio'] -%}
+{%- set x = raw_x if (raw_x is defined) and (raw_x is not none) else 0.0 -%}
+{%- set y = raw_y if (raw_y is defined) and (raw_y is not none) else 0.0 -%}
+{%- set w = raw_w if (raw_w is defined) and (raw_w is not none) and raw_w >= 0.05 else 1.0 -%}
+{%- set h = raw_h if (raw_h is defined) and (raw_h is not none) and raw_h >= 0.05 else 1.0 -%}
+{%- set full_frame = w >= 0.999 and h >= 0.999 -%}
+{#- Пресет в скрытом поле и подсветка кнопки. Сохранённый raw_r важнее всего.
+    Если пользователь его не сохранял (пусто): полный кадр → «full», кадрированная
+    рамка → «free» (свободный кадр без фиксированной пропорции). Дефолт шаблона
+    `ratio` (16:10 для обложки, 3:4 для афиши) применяется только к новому файлу,
+    когда рамка ещё не задавалась (полный кадр) — это подсказка пропорции. -#}
+{%- set r = (raw_r if raw_r else '') or (ratio if full_frame else '') -%}
+{%- set active = r if r else ('full' if full_frame else 'free') -%}
+{%- set presets = [('16:9', '16:9'), ('16:10', '16:10'), ('4:3', '4:3'), ('1:1', '1:1'),
+                   ('3:4', '3:4'), ('free', 'Свободно'), ('full', 'Весь кадр')] -%}
+{#- Размер оригинала нужен для подписи под рамкой; фильтр молчит, если файла нет
+    на диске (черновик формы после ошибки) — тогда только проценты. -#}
+{%- set dims = (preview_url | image_size) if 'image_size' is filter else none -%}
+<div class="crop" data-crop>
+  <input type="hidden" name="{{ prefix }}_x" value="{{ '%.4f' | format(x) }}" data-crop-field="x" data-track>
+  <input type="hidden" name="{{ prefix }}_y" value="{{ '%.4f' | format(y) }}" data-crop-field="y" data-track>
+  <input type="hidden" name="{{ prefix }}_w" value="{{ '%.4f' | format(w) }}" data-crop-field="w" data-track>
+  <input type="hidden" name="{{ prefix }}_h" value="{{ '%.4f' | format(h) }}" data-crop-field="h" data-track>
+  <input type="hidden" name="{{ prefix }}_ratio" value="{{ r }}" data-crop-field="ratio" data-track>
+
+  <div class="crop__presets" role="group" aria-label="Соотношение сторон кадра">
+    {%- for key, label in presets %}
+    <button class="crop__preset{{ ' is-active' if key == active }}"
+            type="button" data-crop-ratio="{{ key }}" aria-pressed="{{ 'true' if key == active else 'false' }}">{{ label }}</button>
+    {%- endfor %}
+  </div>
+
+  <div class="crop__stage">
+    <div class="crop__box" data-crop-box>
+      <img src="{{ preview_url }}" alt="" class="crop__img" loading="lazy">
+      {#- Рамка кадра: движется мышью, пальцем и стрелками клавиатуры.
+          Тень-«маска» вокруг рамки (box-shadow в admin.css) затемняет то, что будет отрезано. -#}
+      <div class="crop__rect" data-crop-rect tabindex="0"
+           aria-label="Рамка кадра: стрелки двигают рамку, Ctrl+стрелки меняют размер, Shift — крупный шаг"
+           style="left:{{ (x * 100) | round(2) }}%;top:{{ (y * 100) | round(2) }}%;width:{{ (w * 100) | round(2) }}%;height:{{ (h * 100) | round(2) }}%">
+         <span class="crop__rule" aria-hidden="true"></span>
+         <span class="crop__rule crop__rule--v" aria-hidden="true"></span>
+         {%- for edge in ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] %}
+         <span class="crop__handle crop__handle--{{ edge }}" data-crop-handle="{{ edge }}"
+               aria-hidden="true"></span>
+         {%- endfor %}
+       </div>
+    </div>
+  </div>
+
+  <div class="hint crop__caption" data-crop-caption>{{ crop_hint(x, y, w, h, r, dims) }}</div>
+</div>
+{%- endif -%}
+{% endmacro %}
+
+{#- Подпись под рамкой: доли кадра словами. JS переписывает её на каждое
+    движение, поэтому текст собирается и на сервере — без скрипта он верный. -#}
+{% macro crop_hint(x, y, w, h, r, dims) -%}
+{%- if w >= 0.999 and h >= 0.999 -%}
+Кадр не задан: на сайте используется всё фото целиком.
+{%- else -%}
+Кадр — {{ (w * 100) | round | int }}% ширины и {{ (h * 100) | round | int }}% высоты фото
+{%- if dims %}, на сайте — {{ (w * dims[0]) | round | int }}×{{ (h * dims[1]) | round | int }} px{% endif %}
+{%- if r %}, пропорция {{ r }}{% endif %}.
+{%- endif -%}
+{%- endmacro %}

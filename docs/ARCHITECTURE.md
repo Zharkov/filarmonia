@@ -20,7 +20,7 @@ nginx — в `docs/DEPLOY-SERVER.md`, команды — в `README.md` (не д
 ## 2. Структура
 
 ### Корень
-`app.py` CLI; `config.py` конфиг; `migrations/` Alembic (`versions/0001..0018`); `tests/`; `docs/`; `instance/` и
+`app.py` CLI; `config.py` конфиг; `migrations/` Alembic (`versions/0001..0023`); `tests/`; `docs/`; `instance/` и
 `filarmonia.db` — рабочие данные (не трогать); `DEPLOY-RENDER.md`, `render.yaml`.
 Выкладка на CGI-хостинг (SSH доступен, включается в панели): `index.cgi` (точка входа Apache mod_cgi), `.htaccess` (роутинг статики мимо
 Python, закрытие служебных файлов), `filarmonia/deploy_cgi.py` (`auto_init_db` при `AUTO_INIT_DB=1` — миграции +
@@ -93,7 +93,7 @@ Python, закрытие служебных файлов), `filarmonia/deploy_cg
 | Throttle | throttles | PK `key` вида `login:логин:адрес`, `appeal:адрес`, `survey:...`; `count`, `last_at` |
 | Redirect | redirects | `old_path` (unique) -> `new_url`, `hits` |
 
-### Миграции (`migrations/versions/NNNN_*.py`, ревизии цепочкой; последняя `c8f2a5d3e419`)
+### Миграции (`migrations/versions/NNNN_*.py`, ревизии цепочкой; последняя `a9e4c2f7b038`)
 Схему создают миграции, а не `create_all` (в тестах — `create_all`). Файлы 0001–0009: начальная схема, yandex_id, правки аудита и заказчика,
 страница НОК, контакты, hero/метрика. С 0010:
 - 0010 `a7d2b5e8f441` — данные: виджет ПОС встроен в шаблон, удалены его настройка и баннеры «main».
@@ -105,6 +105,12 @@ Python, закрытие служебных файлов), `filarmonia/deploy_cg
 - 0016 `a5e9c4d2f318` — схема: `events.status/previous_starts_at/is_free/seo_*`, seo_* у collectives и news, `appeals.consent_version/consent_at`; страница согласия (проект текста).
 - 0017 `b7d1e6a39c42` — данные: обезличивание старых записей журнала по обращениям («Обращение № N»).
 - 0018 `c8f2a5d3e419` — данные: настройка `collectives_lead` (текст над списком коллективов).
+- 0019 `a1b2c3d4e5f6` — схема: `pages.show_in_footer`.
+- 0020 `d6f0a3b4c520` — схема: `banners.aspect_ratio`, `banners.display_mode`.
+- 0021 `e7a1b2c3d431` — схема: точки фокуса `events.poster_fx/fy`, `events.cover_fx/fy`, `focal_x/focal_y` у news, collectives, media_items.
+- 0022 `f8c3d5e7b921` — данные: 15 настроек `subtitle_admin_*` (подзаголовки разделов панели).
+- 0023 `a9e4c2f7b038` — схема: кадр картинки `crop_x/y/w/h` + `crop_ratio` (доли 0..1, полный кадр `0,0,1,1`) у news, collectives,
+  media_items и `cover_crop_*` у events. Афиша (`poster`) и баннеры не кадрируются.
 
 ## 4. Маршруты
 
@@ -139,7 +145,7 @@ Python, закрытие служебных файлов), `filarmonia/deploy_cg
 | Панель | `/` | оба |
 | Афиша | `/events`, `/events/new`, `/events/<id>` (+`/copy`, `/badges`, `/delete`), `/badges/<id>/delete`, `/notices` (+`/<id>/delete`) | оба |
 | Контент | `/collectives`, `/news` (+`/<id>/documents`, `/documents/<id>/delete`), `/pages` — каждый со списком, `new`, `<id>`, `<id>/delete`; `/slug` (ajax-подсказка адреса) | оба |
-| Галереи | `/media/add`, `/media/<id>/delete`, `/media/<id>/move`, `/upload` (POST, картинка в текст редактора) | оба |
+| Галереи | `/media/add`, `/media/<id>/delete`, `/media/<id>/move`, `/media/<id>/crop` (POST, ajax `{ok, tag}` — кадр фото), `/upload` (POST, картинка в текст редактора) | оба |
 | Публикация | `/publish/<kind>/<id>` POST | оба |
 | Сайт | `/menu`, `/documents`, `/banners`, `/redirects`, `/refs` (+`/refs/<kind>/<id>/delete`), удаление `menu|documents|banners|redirects/<id>/delete` | оба |
 | Анкеты НОК | `/surveys`, `/surveys/summary`, `/surveys/export.csv`, `/surveys/<id>` | оба (просмотр) |
@@ -157,6 +163,11 @@ Python, закрытие служебных файлов), `filarmonia/deploy_cg
   Роли admin/editor (`login_required`/`admin_required`; права проверяются на каждом запросе в `load_user`, сеанс гаснет после `SESSION_IDLE_SECONDS`). CSP: админка — строгая и обязательная, сайт — `PUBLIC_CSP` + полная `PUBLIC_CSP_REPORT` только в режиме Report-Only. `stand_auth` — Basic-auth на тестовом стенде при `SITE_NOINDEX=1` + `STAND_USER/PASSWORD`; без пароля `stand_closed()` отключает приём обращений/анкет. `check_secret_key`/`check_site_url` обрывают запуск боевого окружения без `SECRET_KEY`/`SITE_URL`.
 - **Кэш.** `web.cache_headers`: версионная статика и `uploads/` — год immutable; страницы — слабый ETag + `Last-Modified` из `g.last_modified` (обработчики кладут `updated_at`; галереи/связи обновляют его через `common.touch`). Подпись CSRF-токена квантована до 15 минут, поэтому ETag меняется не чаще раза в 15 минут — общий кэш прокси работает. `compress` — gzip, если нет nginx. Ссылки на CSS/JS — `asset_url('css/site.css')` (версия = mtime).
 - **Картинки.** Загрузка `utils.save_upload` -> `check_image` (формат, лимит пикселей) -> `shrink_image` (`IMAGE_MAX_SIDE`) -> `make_variants` (копии `имя-400w/800w/1200w…webp` рядом с файлом). В шаблонах — макрос `img_src(url, sizes)` (srcset) и `img_dims`/`image_size`; миниатюры для старых фото — `python app.py thumbs`. Удаление файлов — `utils.delete_uploads` / `common.release_files`/`replace_file`; висячие файлы — `python app.py cleanup`.
+  **Кадрирование прямоугольником**: доли `crop_x/y/w/h` ∈ [0;1] (у событий префикс `cover_`, миксин `HasCrop`), полный кадр `0,0,1,1` = «рамки нет».
+  Рамка вырезается сервером при сборке копий (`make_variants(crop=, tag=)`), а её 6-hex-отпечаток (`utils.crop_tag`) входит в имя копии: `имя-<tag>-400w.webp`.
+  Это обязательно, иначе `Cache-Control: immutable` на год держал бы прежний обрез. Пустой тег = прежнее имя, поэтому записи без рамки не меняются вовсе.
+  Пересборка — только при смене кадра: `common.apply_crop` возвращает признак, `common.rebuild_crop` вызывает `utils.rebuild_variants`. При загрузке нового файла кадр сбрасывается в полный (`reloaded=True`).
+  `crop_rect`/`crop_changed` — валидация формы, `unused_uploads` считает копии с тегом занятыми их оригиналом. Приоритет: кадр задан → `object-position` не выводится; кадр полный → работает `focal` (`img_focus`). Афиша и баннеры не кадрируются.
 - **Flash-категории.** Панель: `ok` / `error`. Публичная часть: категория `survey-<key>` — сообщения анкеты выводятся только в своей форме (`_survey_form.html`, `category_filter`), иначе «Спасибо» попадёт в общий блок `base.html`; не переименовывать без правки обоих шаблонов.
 - **Журнал действий.** `common.log(action, item, details, object_type)` (+`OBJECT_TYPES`, `ACTION_LABELS`), коммитится вместе с правкой; `save()` пишет create/update сам, `delete_record()` — delete. Для Appeal в журнал идёт только «Обращение № N» (ПДн не попадают, `title_of`). Просмотр — `/admin/log`.
 - **Перенаправления.** Три слоя: `web.MOVED_PAGES` (код, 301, исключены из меню и sitemap); таблица `Redirect` (панель «Перенаправления», счётчик `hits`, срабатывает на 404 в `redirect_for_missing`); автосоздание при смене slug опубликованной записи — `common.keep_old_address` (переписывает цепочки, убирает петли).
@@ -204,7 +215,7 @@ Python, закрытие служебных файлов), `filarmonia/deploy_cg
 - Язык: комментарии, docstring, тексты интерфейса, имена тестов-описаний — по-русски. Комментарий объясняет «почему» (какую ошибку предотвращает, что решил заказчик), а не «что». Модули начинаются с docstring в одну-две строки.
 - Имена: код и поля — английские snake_case; адреса публичных страниц — транслит (`/afisha`, `/kollektivy`, `/novosti`, `/info/<slug>`).
 - Админ-маршруты — функции `bp.route` в модуле раздела, `@login_required` / `@admin_required`; запись — `get_or_404`, `unique_slug`, `safe_url`, `rich()` (HTML через clean_html), `set_seo`, `keep_old_address`, `save(item, "Сообщение.")`, `log(...)`; удаление — `delete_record`. Не изобретать свои аналоги.
-- Новая настройка = seed + миграция insert-if-missing. Изменение схемы = новая миграция `NNNN_кратко.py` (следующая 0019, `down_revision = 'c8f2a5d3e419'`), проверять upgrade/downgrade на временной SQLite; изменения схемы согласуются с пользователем.
+- Новая настройка = seed + миграция insert-if-missing. Изменение схемы = новая миграция `NNNN_кратко.py` (следующая 0024, `down_revision = 'a9e4c2f7b038'`), проверять upgrade/downgrade на временной SQLite; изменения схемы согласуются с пользователем.
 - HTML от редактора — только `clean_html`; URL-поля — только `safe_url`; новые POST-маршруты без CSRF не делать; публичные POST с телом от посетителей — добавлять в `BODY_LIMITS`.
 - Новый публичный маршрут: учесть черновики (`check_published`), `g.last_modified`, sitemap/noindex (`NOINDEX_ENDPOINTS`) и JSON-LD.
 - Картинки в шаблонах — через макрос `img_src`, стили/скрипты — через `asset_url`.

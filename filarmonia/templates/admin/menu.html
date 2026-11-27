@@ -3,7 +3,7 @@
 {% block title %}Меню{% endblock %}
 {% block content %}
 <h1>Главное меню</h1>
-<p class="subtitle">Пункт может вести на страницу сайта или на любой адрес.</p>
+<p class="subtitle">{{ settings.get('subtitle_admin_menu') or 'Пункт может вести на страницу сайта или на любой адрес.' }}</p>
 
 <form class="filters" method="get" style="margin-top:20px">
   {{ keep_sort() }}

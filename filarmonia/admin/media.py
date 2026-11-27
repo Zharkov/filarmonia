@@ -4,7 +4,9 @@ from flask import request, redirect, url_for, flash, abort, jsonify
 from ..models import db, MediaItem, Event, Collective, News, Page
 from .. import utils
 from . import bp
-from .common import files_of, get_or_404, log, login_required, release_files, touch
+from .common import (
+    apply_crop, files_of, get_or_404, log, login_required, rebuild_crop, release_files, touch,
+)
 
 
 # Медиа (общее)
@@ -134,6 +136,28 @@ def media_move(media_id):
     if request.headers.get("X-Requested-With") == "fetch":
         return jsonify(moved=moved)
     return redirect(back)
+
+
+@bp.route("/media/<int:media_id>/crop", methods=["POST"])
+@login_required
+def media_crop(media_id):
+    """Кадр фото галереи: сохраняется без перезагрузки формы (пикер над миниатюрой).
+
+    Кадр — доли оригинала, поэтому у каждого фото он свой: одно общее поле кадра
+    на всю галерею не годится. Отметку владельца (`touch`) ставим обязательно:
+    иначе Last-Modified/ETag страницы не изменится, и посетитель продолжит
+    получать прежние копии ещё полминуты.
+    """
+    item = get_or_404(MediaItem, media_id)
+    field, owner_id, _back = media_owner(item)
+    rect, rebuild = apply_crop(item, request.form)
+    if field:
+        touch(OWNER_MODELS[field], owner_id)
+    log("update", item, details="кадр фото: x=%.3f y=%.3f w=%.3f h=%.3f" % rect[:4])
+    db.session.commit()
+    if rebuild:
+        rebuild_crop(item.file, rect)
+    return jsonify(ok=True, tag=utils.crop_tag(rect))
 
 
 # Загрузка файла из визуального редактора Jodit

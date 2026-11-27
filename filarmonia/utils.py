@@ -1,4 +1,5 @@
 """Вспомогательные функции: адреса страниц, даты, загрузка файлов, видео."""
+import hashlib
 import html as htmllib
 import os
 import re
@@ -274,16 +275,75 @@ def check_image(path: str) -> None:
 VARIANT_WIDTHS = (400, 800, 1200, 1600, 1920)
 
 
-def variant_name(name: str, width: int) -> str:
-    """«foto-1a2b.jpg» -> «foto-1a2b-400w.webp»."""
-    return f"{name.rsplit('.', 1)[0]}-{width}w.webp"
+# Кадрирование (правка №5). Кадр — доли (x, y, w, h) от 0 до 1; полный кадр
+# (0, 0, 1, 1) означает «рамку не задавали» и ведёт себя ровно как раньше:
+# копии строятся из оригинала и именуются без тега.
+CROP_FULL = 0.999  # порог «кадр покрывает весь файл»: не ловим пограничный шум долей
+FULL_CROP = (0.0, 0.0, 1.0, 1.0, "")  # кадр + пустой пресет: значение «рамки нет»
 
 
-def make_variants(path: str) -> int:
+def crop_is_set(rect) -> bool:
+    """Задан ли кадр (x, y, w, h): False для полного кадра и для мусора (None/NaN)."""
+    if not rect:
+        return False
+    try:
+        x, y, w, h = rect[:4]
+    except (TypeError, ValueError):
+        return False
+    if any(v is None or v != v for v in (x, y, w, h)):  # None или NaN
+        return False
+    return not (w >= CROP_FULL and h >= CROP_FULL)
+
+
+def crop_tag(rect) -> str:
+    """6 hex-символов кадра — часть имени уменьшенных копий; пусто для полного кадра.
+
+    Копии отдаются с `Cache-Control: immutable` на год, поэтому новый кадр обязан
+    иметь новое имя: иначе браузер держал бы прежний обрез. При возврате к прежнему
+    кадре тег совпадёт, и файлы переиспользуются.
+    """
+    if not crop_is_set(rect):
+        return ""
+    key = tuple(round(float(v), 4) for v in rect[:4])
+    return hashlib.blake2b(repr(key).encode(), digest_size=3).hexdigest()
+
+
+def crop_box(rect, width: int, height: int):
+    """Пиксельные границы (l, t, r, b) кадра либо None при полном кадре.
+
+    Границы зажимаются в кадр файла, и левый верхний угол всегда меньше правого
+    нижнего — Pillow не должен получить перевёрнутый или пустой прямоугольник.
+    """
+    if not crop_is_set(rect) or not width or not height:
+        return None
+    x, y, w, h = rect[:4]
+    left = min(max(int(round(x * width)), 0), width - 1)
+    top = min(max(int(round(y * height)), 0), height - 1)
+    right = min(max(int(round((x + w) * width)), left + 1), width)
+    bottom = min(max(int(round((y + h) * height)), top + 1), height)
+    return left, top, right, bottom
+
+
+def variant_name(name: str, width: int, tag: str = "") -> str:
+    """«foto-1a2b.jpg» -> «foto-1a2b-400w.webp», с тегом кадра -> «foto-1a2b-a1b2c3-400w.webp».
+
+    Пустой тег даёт ровно прежнее имя: записи без рамки продолжают отдавать
+    закэшированные браузером копии.
+    """
+    base = name.rsplit(".", 1)[0]
+    middle = f"-{tag}" if tag else ""
+    return f"{base}{middle}-{width}w.webp"
+
+
+def make_variants(path: str, crop=None, tag: str = "") -> int:
     """Сохраняет рядом с фото копии шириной 400, 800, 1200, 1600 и 1920 px в WebP.
 
     Копию шире оригинала не делаем — она была бы просто тяжелее.
     GIF не трогаем, чтобы не потерять анимацию. Возвращает число созданных копий.
+
+    crop — пиксельные границы (l, t, r, b): кадр вырезается до масштабирования,
+    а tag входит в имя копии (см. crop_tag), чтобы immutable-кэш не держал прежний
+    обрез. Без кадра поведение и имена прежние.
     """
     from PIL import UnidentifiedImageError
 
@@ -296,9 +356,11 @@ def make_variants(path: str) -> int:
             img.load()
             if img.mode not in ("RGB", "RGBA"):
                 img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+            if crop:
+                img = img.crop(crop)
             folder, name = os.path.split(path)
             for width in VARIANT_WIDTHS:
-                target = os.path.join(folder, variant_name(name, width))
+                target = os.path.join(folder, variant_name(name, width, tag))
                 if img.width <= width or os.path.exists(target):
                     continue
                 copy = img.copy()
@@ -310,16 +372,32 @@ def make_variants(path: str) -> int:
     return made
 
 
+def rebuild_variants(orig_path: str, crop_box_px, tag: str) -> int:
+    """Пересобирает копии под новый кадр.
+
+    Вызывать только когда кадр реально изменился (см. admin.common.crop_changed):
+    при полном кадре прежние файлы остаются на месте, и пересборка лишь плодит
+    лишние копии. Ошибки Pillow глотаются внутри make_variants — кадр при этом
+    в базе сохранён, а копии догонит `python app.py thumbs`.
+    """
+    return make_variants(orig_path, crop=crop_box_px, tag=tag)
+
+
 @lru_cache(maxsize=2048)
-def _srcset_for(name: str, mtime: float, folder: str) -> str:
-    """Строка srcset для файла; кэш по времени изменения файла."""
+def _srcset_for(name: str, mtime: float, folder: str, tag: str = "") -> str:
+    """Строка srcset для файла; кэш по времени изменения файла и тегу кадра."""
     parts = [
-        f"{UPLOADS_PREFIX}{variant_name(name, w)} {w}w"
+        f"{UPLOADS_PREFIX}{variant_name(name, w, tag)} {w}w"
         for w in VARIANT_WIDTHS
-        if os.path.exists(os.path.join(folder, variant_name(name, w)))
+        if os.path.exists(os.path.join(folder, variant_name(name, w, tag)))
     ]
-    if not parts:
-        return ""
+    # При кадре полный оригинал в srcset не добавляем: он не кадрирован, и браузер
+    # на широком экране взял бы его вместо обреза — картинка осталась бы прежней.
+    # Кадрированные копии шире самого кадра не делаются (make_variants), поэтому
+    # набор заканчивается на ближайшей к кадровой ширине ступени; больше просто
+    # нечем масштабировать без потери кадра.
+    if not parts or tag:
+        return ", ".join(parts)
     try:
         with _pil().open(os.path.join(folder, name), formats=IMAGE_FORMATS) as img:
             parts.append(f"{UPLOADS_PREFIX}{name} {img.width}w")
@@ -331,11 +409,12 @@ def _srcset_for(name: str, mtime: float, folder: str) -> str:
 UPLOADS_PREFIX = "/static/uploads/"
 
 
-def srcset(url: str) -> str:
+def srcset(url: str, tag: str = "") -> str:
     """Фильтр шаблона: для фото из загрузок — набор копий разной ширины.
 
     Пустая строка, если копий нет (старое фото, внешняя ссылка): тогда
-    браузер просто берёт адрес из src.
+    браузер просто берёт адрес из src. tag — метка кадра (см. crop_tag);
+    с ней собираются копии этого кадра, без него — прежние.
     """
     if not url or not url.startswith(UPLOADS_PREFIX):
         return ""
@@ -345,7 +424,7 @@ def srcset(url: str) -> str:
         mtime = os.path.getmtime(os.path.join(folder, name))
     except OSError:
         return ""
-    return _srcset_for(name, mtime, folder)
+    return _srcset_for(name, mtime, folder, tag)
 
 
 @lru_cache(maxsize=2048)
@@ -357,11 +436,14 @@ def _size_for(name: str, mtime: float, folder: str):
         return None
 
 
-def image_size(url: str):
+def image_size(url: str, crop=None):
     """Фильтр шаблона: (ширина, высота) фото из загрузок или None.
 
     Нужен для width/height у <img> и для og:image:width/height: с размерами
     браузер резервирует место до загрузки картинки, и страница не прыгает.
+
+    crop — доли кадра (x, y, w, h): возвращаются размеры вырезанной области,
+    иначе `img_dims` дал бы неверные пропорции и страница прыгала бы (CLS).
     """
     if not url or not url.startswith(UPLOADS_PREFIX):
         return None
@@ -371,7 +453,11 @@ def image_size(url: str):
         mtime = os.path.getmtime(os.path.join(folder, name))
     except OSError:
         return None
-    return _size_for(name, mtime, folder)
+    size = _size_for(name, mtime, folder)
+    if size and crop_is_set(crop):
+        width, height = size
+        size = (max(1, round(width * crop[2])), max(1, round(height * crop[3])))
+    return size
 
 
 def delete_uploads(names) -> int:

@@ -3,7 +3,7 @@
 {% block title %}Журнал действий{% endblock %}
 {% block content %}
 <h1>Журнал действий</h1>
-<p class="subtitle">Кто, когда и что создал, изменил или удалил в панели администратора.</p>
+<p class="subtitle">{{ settings.get('subtitle_admin_log') or 'Кто, когда и что создал, изменил или удалил в панели администратора.' }}</p>
 
 <form class="filters" method="get" style="margin-top:20px">
   {{ keep_sort() }}

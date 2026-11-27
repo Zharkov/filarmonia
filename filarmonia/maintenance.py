@@ -13,6 +13,8 @@ from . import utils
 
 IMAGE_EXT = re.compile(r"\.(jpe?g|png|webp)$", re.I)
 VARIANT = re.compile(r"-\d+w\.webp$")
+# Копия с меткой кадра: «foto-1a2b-a1b2c3-400w.webp» (см. utils.crop_tag).
+CROP_VARIANT = re.compile(r"^(?P<base>.+)-[0-9a-f]{6}-\d+w\.webp$")
 
 
 def make_all_variants(app) -> int:
@@ -29,19 +31,28 @@ def make_all_variants(app) -> int:
 def unused_uploads(app) -> list:
     """Файлы каталога загрузок, на которые не ссылается ни одна запись базы.
 
-    Уменьшенная копия считается занятой, пока жив её оригинал.
+    Уменьшенная копия считается занятой, пока жив её оригинал. Копия с меткой
+    кадра (`<base>-<hex6>-400w.webp`) принадлежит тому же оригиналу, поэтому
+    срезается и хвост с тегом: иначе `cleanup` удалил бы рабочие превью кадра.
     """
     with app.app_context():
         folder = app.config["UPLOAD_FOLDER"]
         used = referenced_uploads()
+        used_stems = {name.rsplit(".", 1)[0] for name in used}
         used_variants = {
             utils.variant_name(name, w) for name in used for w in utils.VARIANT_WIDTHS
         }
-        return sorted(
-            name for name in os.listdir(folder)
-            if os.path.isfile(os.path.join(folder, name))
-            and name not in used and name not in used_variants and not name.startswith(".")
-        )
+        result = []
+        for name in os.listdir(folder):
+            if not os.path.isfile(os.path.join(folder, name)) or name.startswith("."):
+                continue
+            if name in used or name in used_variants:
+                continue
+            crop = CROP_VARIANT.match(name)
+            if crop and crop.group("base") in used_stems:
+                continue
+            result.append(name)
+        return sorted(result)
 
 
 def cleanup(app, dry_run: bool = False) -> list:

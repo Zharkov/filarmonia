@@ -181,6 +181,31 @@ def test_contacts_page_feedback(app, admin):
         assert Appeal.query.count() == 1
 
 
+def test_appeal_form_remains_available_when_intro_is_unpublished(app):
+    client = app.test_client()
+    intro = "Текст приёмной для публикации"
+    with app.app_context():
+        page = Page(title="Приёмная", slug="internet-priemnaya", content=intro, is_published=True)
+        db.session.add(page)
+        db.session.commit()
+        assert intro in text(client.get("/obrashcheniya"))
+        page.is_published = False
+        db.session.commit()
+
+    for path in ("/obrashcheniya", "/info/internet-priemnaya"):
+        response = client.get(path, follow_redirects=True)
+        assert response.status_code == 200
+        assert intro not in text(response)
+        assert 'action="/obrashcheniya"' in text(response)
+
+    response = client.post("/obrashcheniya", data={
+        "name": "Посетитель", "email": "visitor@example.org", "message": "Вопрос", "consent": "1",
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        assert Appeal.query.count() == 1
+
+
 def test_appeal_requires_email(app):
     """Ответ на обращение направляется на почту — без адреса обращение не принимается."""
     r = app.test_client().post("/obrashcheniya", data={"name": "Иван", "message": "Вопрос", "consent": "1"},

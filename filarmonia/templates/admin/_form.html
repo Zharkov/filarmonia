@@ -12,7 +12,7 @@
            data-slug data-slug-kind="{{ kind }}" data-slug-id="{{ item.id or '' }}"
            data-slug-source="{{ source }}" data-slug-url="{{ url_for('admin.slug_suggest') }}">
   </div>
-  <div class="hint" data-slug-hint>
+  <div class="hint" data-slug-hint aria-live="polite">
     {%- if item.id -%}
       Если запись опубликована, при смене адреса со старого адреса автоматически настроится перенаправление на новый.
     {%- else -%}
@@ -51,6 +51,42 @@
   {%- if multiple %} Общий размер файлов за одну загрузку — до {{ rules.total_mb }} МБ.{% endif %}</div>
 <div class="hint hint--error" data-file-error hidden></div>
 {%- endmacro %}
+
+{% macro image_control(name, title, add_label, filename, size='', crop='', context='') %}
+{% from "public/_macros.html" import img_src %}
+<div class="field image-control" data-image-control>
+  <label for="{{ name }}">{{ title }}</label>
+  {% if filename %}
+  <img class="image-control__preview" {{ img_src('/static/uploads/' ~ filename, '112px') }}
+       alt="{{ title }}" loading="lazy" data-image-preview>
+  {% else %}
+  <img class="image-control__preview" alt="{{ title }}" data-image-preview hidden>
+  {% endif %}
+  <div data-image-picker>
+    {{ file_input(name, name, size=size) }}
+    {% if context %}<div class="hint">{{ context }}</div>{% endif %}
+  </div>
+  {% if filename %}
+  <label class="checkline" data-image-remove-field>
+    <input type="checkbox" name="{{ name }}_remove" value="1"> Удалить при сохранении
+  </label>
+  <details class="image-control__menu" data-image-menu hidden>
+    <summary data-image-menu-toggle aria-label="Изменить фото: {{ title }}">Изменить фото</summary>
+    <div class="image-control__actions">
+      <button class="btn btn--ghost" type="button" data-image-replace>Заменить</button>
+      {% if crop %}<button class="btn btn--ghost" type="button" data-image-crop-toggle
+          aria-expanded="false" aria-controls="{{ name }}-crop">Настроить кадр</button>{% endif %}
+      <button class="btn btn--ghost" type="button" data-image-remove>Удалить</button>
+    </div>
+  </details>
+  {% else %}
+  <button class="btn btn--ghost" type="button" data-image-replace hidden>{{ add_label }}</button>
+  {% endif %}
+  <span class="hint" data-image-status role="status"></span>
+  <button class="btn btn--ghost" type="button" data-image-undo hidden>Отменить</button>
+  {% if crop %}<div id="{{ name }}-crop" data-image-crop>{{ crop }}</div>{% endif %}
+</div>
+{% endmacro %}
 
 {#- Панель кнопок в конце страницы: прилипает к нижнему краю экрана, поэтому видна всегда.
     Стоит вне формы (ниже идут отдельные формы галереи и баннеров) и связана

@@ -3,7 +3,7 @@
 {% block title %}Сотрудники{% endblock %}
 {% block content %}
 <h1>Сотрудники</h1>
-<p class="subtitle">Доступ к управлению сайтом.</p>
+<p class="subtitle">{{ settings.get('subtitle_admin_users') or 'Доступ к управлению сайтом.' }}</p>
 
 {% set e = edit %}
 {#- После ошибки в форме остаются введённые значения, а не данные из базы -#}

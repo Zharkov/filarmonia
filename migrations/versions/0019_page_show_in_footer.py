@@ -19,6 +19,14 @@ depends_on = None
 
 
 def upgrade():
+    bind = op.get_bind()
+    if bind.dialect.name == 'sqlite':
+        for column in sa.inspect(bind).get_columns('pages'):
+            if column['name'] == 'show_in_footer':
+                if (isinstance(column['type'], sa.Boolean) and not column['nullable']
+                        and str(column['default']) in ('0', "'0'")):
+                    return
+                raise RuntimeError('0019: pages.show_in_footer отличается от ожидаемой BOOLEAN NOT NULL DEFAULT 0')
     op.add_column('pages', sa.Column('show_in_footer', sa.Boolean(), nullable=False, server_default='0'))
 
 

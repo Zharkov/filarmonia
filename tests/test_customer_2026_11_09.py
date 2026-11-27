@@ -302,6 +302,10 @@ def test_migration_0019_upgrade_downgrade(tmp_path):
     command.upgrade(cfg, "c8f2a5d3e419")
     assert "show_in_footer" not in _page_columns(path)
 
+    # Серверный снимок: колонка добавлена, но версия осталась 0018.
+    with sqlite3.connect(path) as con:
+        con.execute("ALTER TABLE pages ADD COLUMN show_in_footer BOOLEAN NOT NULL DEFAULT '0'")
+
     command.upgrade(cfg, "head")
     assert "show_in_footer" in _page_columns(path)
 

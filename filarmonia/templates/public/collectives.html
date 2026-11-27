@@ -1,5 +1,5 @@
 {% extends "public/base.html" %}
-{% from "public/_macros.html" import img_src, breadcrumbs %}
+{% from "public/_macros.html" import img_src, img_focus, breadcrumbs %}
 {% block title %}Коллективы и артисты{% endblock %}
 {% block description %}Коллективы и артисты Смоленской областной филармонии: оркестры, ансамбли, солисты, фото, видео и афиша выступлений.{% endblock %}
 {% block breadcrumbs %}{{ breadcrumbs([('Главная', url_for('public.index')), ('Коллективы и артисты', None)]) }}{% endblock %}
@@ -14,7 +14,7 @@
   {% for c in items %}
     <article class="collective">
       <div class="collective__head">
-        {% if c.logo %}<img class="collective__logo" src="/static/uploads/{{ c.logo }}" alt="Эмблема: {{ c.name }}">{% endif %}
+        {% if c.logo %}<img class="collective__logo" src="/static/uploads/{{ c.logo }}" alt="Эмблема: {{ c.name }}"{% if not c.has_crop %}{{ img_focus(c.focal_x, c.focal_y) }}{% endif %}>{% endif %}
         <div>
           <h2 class="collective__name">{{ c.name }}</h2>
           {% if c.lead %}<div class="collective__lead">{{ c.lead }}</div>{% endif %}
@@ -27,7 +27,7 @@
           {% for m in items_media %}
             {% if m.kind == 'photo' %}
               <a href="{{ m.src }}" data-photo="{{ m.src }}" data-photo-alt="{{ c.name }}">
-                <img {{ img_src(m.src, '260px') }} alt="{{ m.title or c.name }}" loading="lazy">
+                <img {{ img_src(m.src, '260px', m.crop_tag or '') }} alt="{{ m.title or c.name }}" loading="lazy"{% if not m.has_crop %}{{ img_focus(m.focal_x, m.focal_y) }}{% endif %}>
               </a>
             {% else %}
               <a href="{{ c.url }}#video">

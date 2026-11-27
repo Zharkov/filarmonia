@@ -1,5 +1,5 @@
 {% extends "public/base.html" %}
-{% from "public/_macros.html" import event_carousel, carousel_nav, img_src, breadcrumbs %}
+{% from "public/_macros.html" import event_carousel, carousel_nav, img_src, img_focus, breadcrumbs %}
 {% from "public/_macros.html" import og_image with context %}
 {% block title %}{{ item.seo_title or item.name }}{% endblock %}
 {#- lead у коллектива — художественный руководитель, поэтому описание берём из аннотации или рассказа -#}
@@ -27,7 +27,7 @@
         <div class="gallery-grid gallery-grid--spaced">
           {% for p in photos %}
             <a href="{{ p.src }}" data-photo="{{ p.src }}" data-photo-alt="{{ item.name }}">
-              <img {{ img_src(p.src, '(max-width: 620px) 50vw, 25vw') }} alt="{{ p.title or item.name }}" loading="lazy">
+              <img {{ img_src(p.src, '(max-width: 620px) 50vw, 25vw', p.crop_tag or '') }} alt="{{ p.title or item.name }}" loading="lazy"{% if not p.has_crop %}{{ img_focus(p.focal_x, p.focal_y) }}{% endif %}>
             </a>
           {% endfor %}
         </div>

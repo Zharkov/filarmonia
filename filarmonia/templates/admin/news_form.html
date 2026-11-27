@@ -1,6 +1,7 @@
 {% extends "admin/base.html" %}
 {% from "admin/_media.html" import media_manager %}
-{% from "admin/_form.html" import slug_field, form_actions, file_input, seo_block %}
+{% from "admin/_form.html" import slug_field, form_actions, file_input, seo_block, image_control %}
+{% from "admin/_crop.html" import crop_picker %}
 {% block title %}{{ item.title or 'Новая новость' }}{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -30,9 +31,7 @@
       <div class="field"><label for="published_at">Дата публикации</label>
         <input id="published_at" type="datetime-local" name="published_at"
                value="{{ item.published_at.strftime('%Y-%m-%dT%H:%M') if item.published_at }}"></div>
-      <div class="field"><label for="image">Фотография</label>
-        {{ file_input('image', 'image', size='Рекомендуемый размер — 1920×1080 (16:9).') }}
-        {% if item.image %}<img src="/static/uploads/{{ item.image }}" alt="" style="max-width:150px;margin-top:8px">{% endif %}</div>
+      {{ image_control('image', 'Обложка', 'Добавить обложку', item.image, 'Рекомендуемый размер — 1920×1080.', crop_picker('crop', item, '/static/uploads/' ~ item.image if item.image else '', '16:10')) }}
     </div>
     <div class="field"><label for="lead">Короткий анонс</label>
       <textarea id="lead" name="lead" style="min-height:70px">{{ item.lead or '' }}</textarea></div>

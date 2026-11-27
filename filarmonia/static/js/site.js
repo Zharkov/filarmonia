@@ -572,22 +572,30 @@
   /* Яндекс Афиша: ключ и регион приходят из «Настроек» атрибутами body.
      Скрипт продавца грузится один раз и только там, где есть что открывать:
      кнопка с ID сеанса или встроенный виджет (на «Интернет-приёмной» и других
-     страницах он не нужен). Кнопка с ID открывает окно покупки, а без ключа
-     остаётся обычной ссылкой. Кнопки, подгруженные позже (подбор маршрута,
+     страницах он не нужен). Пока виджет не готов, прямая ссылка продавца
+     работает как обычная ссылка. Кнопки, подгруженные позже (подбор маршрута,
      «Ещё концерты»), подключают скрипт в момент появления. */
   var yaKey = document.body.getAttribute("data-ya-key");
   var YA = "YandexTicketsDealer";
   var dealerLoaded = false;
+  var dealerPending = false;
+  var ticketDealer;
 
   function loadDealer() {
     if (dealerLoaded || !yaKey) return;
     dealerLoaded = true;
+    dealerPending = true;
     var dealer = window[YA] = window[YA] || [];
     dealer.push(["setDefaultClientKey", yaKey]);
     dealer.push(["setDefaultRegionId", +document.body.getAttribute("data-ya-region") || 12]);
+    dealer.push(["getDealer", function (readyDealer) {
+      dealerPending = false;
+      ticketDealer = readyDealer;
+    }]);
     var yaScript = document.createElement("script");
     yaScript.async = true;
     yaScript.src = "https://widget.afisha.yandex.ru/dealer/dealer.js";
+    yaScript.addEventListener("error", function () { dealerPending = false; });
     document.head.appendChild(yaScript);
   }
 
@@ -598,9 +606,18 @@
     buttons.forEach(function (btn) {
       btn.setAttribute("data-ya-bound", "");
       btn.addEventListener("click", function (e) {
-        e.preventDefault();
-        var id = btn.getAttribute("data-ya-session");
-        window[YA].push(["getDealer", function (dealer) { dealer.open({ id: id, type: "session" }); }]);
+        if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        var session = { id: btn.getAttribute("data-ya-session"), type: "session" };
+        if (ticketDealer && typeof ticketDealer.open === "function") {
+          try { ticketDealer.open(session); } catch (error) { return; }
+          e.preventDefault();
+        } else if (dealerPending && !btn.hasAttribute("data-ya-direct")) {
+          // Если есть лишь ID, сохраняем запрос до готовности виджета.
+          e.preventDefault();
+          window[YA].push(["getDealer", function (dealer) {
+            if (dealer && typeof dealer.open === "function") dealer.open(session);
+          }]);
+        }
       });
     });
   }

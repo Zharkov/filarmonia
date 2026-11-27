@@ -1,6 +1,9 @@
 """Страница события: порядок блоков, бесплатный концерт, стрелки каруселей."""
+import re
+
 from conftest import create_event, png, text
 
+from filarmonia import reset_site_data, utils
 from filarmonia.models import db, Event, Venue, Setting
 
 
@@ -28,6 +31,18 @@ def _order(html, *marks):
     assert positions == sorted(positions), dict(zip(marks, positions))
 
 
+def _event_block(html):
+    """Границы сетки .event (start, end) — по ним проверяют, что блок внутри
+    правой колонки, а не полной шириной под сеткой."""
+    start = html.index('<div class="event">')
+    depth = 0
+    for m in re.finditer(r"<(/?)div\b", html[start:]):
+        depth += -1 if m.group(1) else 1
+        if depth == 0:
+            return start, start + m.end()
+    raise AssertionError("не найден закрывающий тег сетки .event")
+
+
 def test_event_blocks_order_with_hall_scheme(app, admin):
     _full_event(app, admin, hall_widget='<div id="hall-scheme"></div>')
     html = text(admin.get("/afisha/testovyy-koncert"))
@@ -48,14 +63,22 @@ def test_event_blocks_order_with_yandex_widget(app, admin):
     assert 'id="bilety" data-ya-widget="' in html and "hidden>" in html[html.index('id="bilety"'):][:120]
 
 
-def test_event_description_not_in_facts_column(app, admin):
-    create_event(admin, description="<p>Описание-концерта</p>")
+def test_event_media_and_description_inside_event(app, admin):
+    """Правка заказчика 2026-11-17: «Фото и видео» и «О концерте» — в правой колонке
+    рядом со sticky-афишей. Схема зала и всё, что под ней, — полной шириной."""
+    _full_event(app, admin, hall_widget='<div id="hall-scheme"></div>')
     html = text(admin.get("/afisha/testovyy-koncert"))
-    facts_end = html.index("event__facts")
-    # Между таблицей фактов и описанием уже закрыта сетка .event (заголовок «О концерте»)
-    assert html.index("О концерте") > facts_end
-    assert "</div>\n  </div>" in html[facts_end:html.index("О концерте")]
-    assert "event__terms" not in html
+    start, end = _event_block(html)
+    for mark in ("event__poster", "event__deal", "event__facts", "Фото и видео",
+                  "<h2>О концерте</h2>", "Описание-концерта"):
+        # html.index(mark) может найти метку в <meta name="description"> в <head>,
+        # поэтому ищем начиная от начала блока .event
+        assert start < html.index(mark, start) < end, mark
+    # Схема зала, льготы, карта и ближайшие — вне сетки, полной шириной
+    for mark in ('id="hall"', "Как добраться", "Ближайшие концерты"):
+        assert html.index(mark) > end, mark
+    # Блок «Условия» тоже полной шириной (вне правой колонки)
+    assert "event__terms" not in html[start:end]
 
 
 def test_free_event_label(app, admin):
@@ -100,7 +123,6 @@ def test_carousel_arrows_on_event_page(app, admin):
 
 # ---------- Пустые блоки, прошедшее событие, стрелки на других страницах ----------
 import json
-import re
 
 from filarmonia.models import Page, Collective
 
@@ -126,11 +148,37 @@ def test_minimal_event_has_no_empty_sections(app, admin):
     _no_empty_headings(html)
 
 
-def test_benefits_flag_without_text_has_no_empty_block(app, admin):
+def test_benefits_flag_without_text_uses_common_text(app, admin):
+    """Льготы по умолчанию: пустой текст концерта закрывается общим текстом из «Настроек»."""
     create_event(admin, show_benefits="1", benefits_text="")
     html = text(admin.get(SLUG_EV))
-    assert "Льготы" not in html and "event__terms" not in html
+    assert "Льготы" in html and "Льготные билеты приобретаются в кассе филармонии" in html
     _no_empty_headings(html)
+
+
+def test_benefits_common_text_follows_setting(app, admin):
+    create_event(admin, show_benefits="1", benefits_text="")
+    with app.app_context():
+        Setting.set("benefits_default", "<p>Общий текст льгот из настроек.</p>")
+        db.session.commit()
+    reset_site_data()
+    assert "Общий текст льгот из настроек." in text(admin.get(SLUG_EV))
+
+
+def test_benefits_block_hidden_when_flag_off(app, admin):
+    create_event(admin, benefits_text="<p>Льгота-пенсионерам</p>")  # галочка льгот не послана
+    html = text(admin.get(SLUG_EV))
+    assert "Льготы" not in html and "Льгота-пенсионерам" not in html
+    _no_empty_headings(html)
+
+
+def test_new_event_has_benefits_enabled(app):
+    """Новый концерт рождается с включённым блоком льгот — без действий редактора."""
+    with app.app_context():
+        ev = Event(title="Концерт без формы", slug="koncert-bez-formy", starts_at=utils.now_msk())
+        db.session.add(ev)
+        db.session.commit()
+        assert ev.show_benefits is True
 
 
 def test_media_flag_without_media_no_section(app, admin):

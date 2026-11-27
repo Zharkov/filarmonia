@@ -4,7 +4,7 @@
 {% block title %}Анкеты НОК{% endblock %}
 {% block content %}
 <h1>Анкеты НОК</h1>
-<p class="subtitle">Анонимные ответы на анкеты со страницы «Независимая оценка качества». Каждый ответ также уходит письмом на адрес из «Настроек».</p>
+<p class="subtitle">{{ settings.get('subtitle_admin_surveys') or 'Анонимные ответы на анкеты со страницы «Независимая оценка качества». Каждый ответ также уходит письмом на адрес из «Настроек».' }}</p>
 {{ tabs(all_surveys, current, 'list') }}
 {% if current_user and current_user.is_admin %}
 <form method="post" action="{{ url_for('admin.survey_resend_unsent') }}" style="margin-top:20px">

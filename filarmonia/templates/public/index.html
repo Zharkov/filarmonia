@@ -1,5 +1,5 @@
 {% extends "public/base.html" %}
-{% from "public/_macros.html" import event_carousel, carousel_nav, daystrip, news_card, icon, img_src, buy_button %}
+{% from "public/_macros.html" import event_carousel, carousel_nav, daystrip, news_card, icon, img_src, buy_button, img_focus %}
 {#- Карточка организации и строка поиска по сайту в поисковой выдаче -#}
 {#- Заголовок страницы для выдачи: город и «афиша/билеты» — то, что ищут -#}
 {% block title %}{{ settings.get('home_title') or 'Смоленская областная филармония — афиша концертов и билеты' }}{% endblock %}
@@ -135,7 +135,7 @@
         <div class="carousel__track" data-carousel-track tabindex="0" aria-label="Фотографии здания">
           {% for p in photos %}
             <figure class="carousel__slide">
-              <img {{ img_src(p.src, '(max-width: 1080px) 100vw, 700px') }} alt="{{ p.title or 'Здание филармонии' }}" loading="lazy">
+              <img {{ img_src(p.src, '(max-width: 1080px) 100vw, 700px') }} alt="{{ p.title or 'Здание филармонии' }}" loading="lazy"{{ img_focus(p.focal_x, p.focal_y) }}>
             </figure>
           {% endfor %}
         </div>
@@ -191,9 +191,10 @@
         {% for copy in range(repeats * 2) %}
           {% for b in banners %}
             <a href="{{ b.url }}" title="{{ b.title }}" rel="noopener" target="_blank"
+               class="{{ 'partners__tile--ratio' if b.aspect_ratio }}{{ ' fit-contain' if b.display_mode == 'contain' }}"
+               {% if b.aspect_ratio %}style="aspect-ratio: {{ b.aspect_ratio | replace(':', '/') }};"{% endif %}
                {% if copy %}aria-hidden="true" tabindex="-1"{% endif %}>
-              {% if b.image %}<img src="/static/uploads/{{ b.image }}" alt="{{ b.title if not copy }}" loading="lazy">
-              {% else %}<span class="partners__text">{{ b.title }}</span>{% endif %}
+              {% if b.image %}<img src="/static/uploads/{{ b.image }}" alt="{{ b.title if not copy }}" loading="lazy">{% else %}<span class="partners__text">{{ b.title }}</span>{% endif %}
             </a>
           {% endfor %}
         {% endfor %}

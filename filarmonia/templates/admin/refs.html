@@ -2,7 +2,7 @@
 {% block title %}Площадки и жанры{% endblock %}
 {% block content %}
 <h1>Площадки и жанры</h1>
-<p class="subtitle">Используются в фильтрах афиши, на карточках и странице события.</p>
+<p class="subtitle">{{ settings.get('subtitle_admin_refs') or 'Используются в фильтрах афиши, на карточках и странице события.' }}</p>
 
 <div class="grid grid--2" style="margin-top:20px">
   {% set e = edit %}

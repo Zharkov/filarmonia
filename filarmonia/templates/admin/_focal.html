@@ -1,0 +1,20 @@
+{#- Выбор точки фокуса картинки. Маршрут: кликнуть по превью, маркер ставится
+    на долю ширины/высоты (0…1), сохраняется в скрытые поля формы.
+    Скрипт делегирования кликов лежит в static/js/admin.js —
+    inline-скрипты запрещены политикой безопасности (CSP). -#}
+{% macro focal_picker(name_x, name_y, current_x, current_y, preview_url) %}
+{%- if preview_url -%}
+<div class="focal" data-focal>
+  <input type="hidden" name="{{ name_x }}" value="{{ current_x }}">
+  <input type="hidden" name="{{ name_y }}" value="{{ current_y }}">
+  <div class="focal__box" data-focal-box>
+    <img src="{{ preview_url }}" alt="" class="focal__img"
+         style="max-width:200px;max-height:200px;display:block;width:100%;object-fit:contain;">
+    <span class="focal__mark" data-focal-mark
+          style="left:{{ (current_x * 100) | round | int }}%;top:{{ (current_y * 100) | round | int }}%"></span>
+  </div>
+  <div class="hint">Кликните по картинке там, где должно быть лицо:
+    маркер покажет, какую часть сохранять при обрезке плитки.</div>
+</div>
+{%- endif -%}
+{% endmacro %}

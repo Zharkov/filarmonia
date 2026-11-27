@@ -21,8 +21,11 @@ MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__
 def alembic_config(app) -> Config:
     cfg = Config()
     cfg.set_main_option("script_location", MIGRATIONS_DIR)
+    # Flask-SQLAlchemy разрешает относительный путь SQLite от instance_path.
+    with app.app_context():
+        url = db.engine.url.render_as_string(hide_password=False)
     # «%» в пароле базы иначе приняли бы за подстановку настроек Alembic
-    cfg.set_main_option("sqlalchemy.url", app.config["SQLALCHEMY_DATABASE_URI"].replace("%", "%%"))
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     return cfg
 
 

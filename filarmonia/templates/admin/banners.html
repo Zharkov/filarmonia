@@ -4,8 +4,8 @@
 {% block title %}Баннеры{% endblock %}
 {% block content %}
 <h1>Баннеры</h1>
-<p class="subtitle">Госуслуги, bus.gov.ru, партнёры и другие графические ссылки.
-  Виджет «Госуслуги. Решаем вместе» на главной встроен в сайт и здесь не настраивается.</p>
+<p class="subtitle">{{ settings.get('subtitle_admin_banners') or ('Госуслуги, bus.gov.ru, партнёры и другие графические ссылки. '
+  'Виджет «Госуслуги. Решаем вместе» на главной встроен в сайт и здесь не настраивается.') }}</p>
 
 {% set e = edit %}
 <section class="panel {{ 'panel--editing' if e }}" style="margin-top:20px" id="form">
@@ -30,6 +30,18 @@
     <div class="grid grid--4">
       <div class="field"><label for="b-sort">Порядок</label>
         <input id="b-sort" type="number" name="sort" value="{{ e.sort if e else 100 }}"></div>
+      <div class="field"><label for="b-ratio">Соотношение сторон</label>
+        <input id="b-ratio" type="text" name="aspect_ratio" value="{{ e.aspect_ratio if e }}"
+               placeholder="например 16:9" autocomplete="off" spellcheck="false"
+               pattern="[0-9]{1,3}:[0-9]{1,3}">
+        <div class="hint">Два числа через двоеточие, например 16:9 или 1:1. По ширине плитки
+          ленты на главной; пусто — плитка прежней ширины.</div></div>
+      <div class="field"><label for="b-mode">Режим отображения</label>
+        <select id="b-mode" name="display_mode">
+          <option value="cover" {{ 'selected' if not e or e.display_mode != 'contain' }}>Заполнить (обрезая края)</option>
+          <option value="contain" {{ 'selected' if e and e.display_mode == 'contain' }}>Вписать целиком (с полями)</option>
+        </select>
+        <div class="hint">Логотипы на прозрачном фоне обычно вписывают, фотографии — заполняют.</div></div>
     </div>
     <div class="checkline"><input id="bp" type="checkbox" name="is_published" {{ 'checked' if not e or e.is_published }}><label for="bp">Показывать</label></div>
     <button class="btn btn--primary" type="submit">{{ 'Сохранить изменения' if e else 'Сохранить' }}</button>

@@ -6,9 +6,9 @@ from ..models import db, Event, Collective, News, Page, MenuItem, Document
 from .. import utils, reset_site_data
 from . import bp
 from .common import (
-    BAD_URL_TEXT, after_save, delete_record, get_or_404, keep_old_address, log, login_required, paginated,
-    publish_choice, release_files, replace_file, rich, safe_url, save, search_text, seo_text, set_seo, sorted_by,
-    status_note, unique_slug, uploaded_name,
+    BAD_URL_TEXT, after_save, apply_crop, delete_record, focal_pair, get_or_404, keep_old_address, log, login_required,
+    paginated, publish_choice, rebuild_crop, release_files, replace_file, rich, safe_url, save, search_text,
+    seo_text, set_seo, sorted_by, status_note, unique_slug, uploaded_name,
 )
 
 
@@ -87,15 +87,30 @@ def collective_form(item_id=None):
             item.description = rich("description")
             item.contacts = rich("contacts")
             item.sort = utils.parse_int(f.get("sort"), 100)
+            # Точка фокуса логотипа: куда не должна попасть обрезка в плитках
+            item.focal_x, item.focal_y = focal_pair(f)
+            # Кадр логотипа (плитка 1:1 в «Коллективах» и на карточках).
+            # Явное удаление: новая загрузка важнее отметки «удалить».
+            new_logo = uploaded_name("logo")
+            logo_removed = bool(f.get("logo_remove") and not new_logo)
+            if logo_removed:
+                old_files.append(item.logo or "")
+                item.logo = ""
+                item.focal_x = item.focal_y = 0.5
+            logo_rect, logo_rebuild = apply_crop(
+                item, f, "crop", reloaded=bool(new_logo) or logo_removed
+            )
             set_seo(item, f)
             item.is_published = publish_choice(item)
-            old_files = replace_file(item, "logo", uploaded_name("logo"))
+            old_files += replace_file(item, "logo", new_logo)
         except ValueError as exc:
             flash(str(exc), "error")
             return render_template("admin/collective_form.html", item=item, unsaved=True)
         moved = keep_old_address(item, old_url, was_published)
         save(item, "Коллектив сохранён." + status_note(item, was_published) + moved)
         release_files(old_files)
+        if logo_rebuild:
+            rebuild_crop(item.logo, logo_rect)
         return after_save(item, url_for("admin.collective_form", item_id=item.id))
     return render_template("admin/collective_form.html", item=item)
 
@@ -142,13 +157,28 @@ def news_form(item_id=None):
             )
             item.is_published = publish_choice(item)
             item.show_media = f.get("layout", "media") == "media"
-            old_files = replace_file(item, "image", uploaded_name("image"))
+            # Точка фокуса обложки: куда не должна попасть обрезка в карточках
+            item.focal_x, item.focal_y = focal_pair(f)
+            # Кадр обложки (плитка 16:10 в списке и шапка страницы новости).
+            # Явное удаление: новая загрузка важнее отметки «удалить».
+            new_image = uploaded_name("image")
+            image_removed = bool(f.get("image_remove") and not new_image)
+            if image_removed:
+                old_files.append(item.image or "")
+                item.image = ""
+                item.focal_x = item.focal_y = 0.5
+            image_rect, image_rebuild = apply_crop(
+                item, f, "crop", reloaded=bool(new_image) or image_removed
+            )
+            old_files += replace_file(item, "image", new_image)
         except ValueError as exc:
             flash(str(exc), "error")
             return render_template("admin/news_form.html", item=item, unsaved=True)
         moved = keep_old_address(item, old_url, was_published)
         save(item, "Новость сохранена." + status_note(item, was_published) + moved)
         release_files(old_files)
+        if image_rebuild:
+            rebuild_crop(item.image, image_rect)
         return after_save(item, url_for("admin.news_form", item_id=item.id))
     return render_template("admin/news_form.html", item=item)
 
@@ -266,21 +296,6 @@ def page_in_use(page) -> str:
 @login_required
 def collective_delete(item_id):
     return delete_record(Collective, item_id, "admin.collectives", "Коллектив удалён.")
-
-
-@bp.route("/collectives/<int:item_id>/logo-delete")
-@login_required
-def collective_logo_delete(item_id):
-    """Убирает логотип коллектива и удаляет файл с диска."""
-    item = get_or_404(Collective, item_id)
-    old = item.logo or ""
-    if old:
-        item.logo = ""
-        save(item, "Логотип удалён.")
-        release_files([old])
-    else:
-        flash("Логотип уже удалён.", "ok")
-    return redirect(url_for("admin.collective_form", item_id=item.id))
 
 
 # Документы, прикреплённые к новости

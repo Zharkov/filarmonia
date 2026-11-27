@@ -2,6 +2,8 @@
 import os
 import re
 
+import pytest
+
 from conftest import create_event, png, text
 
 from filarmonia import utils
@@ -229,10 +231,17 @@ def test_dealer_loaded_lazily_by_script():
     assert "if (buttons.length) loadDealer();" in js
 
 
-def test_event_with_session_has_dealer_trigger(app, admin):
+@pytest.mark.parametrize("ticket_url", ["", "https://tickets.example/1"])
+def test_event_with_session_has_dealer_trigger(app, admin, ticket_url):
     _set(app, yandex_client_key="test-key")
-    create_event(admin, yandex_id="ticketsteam-825@496249")
-    assert "data-ya-session=" in text(app.test_client().get(EV_URL))
+    create_event(admin, yandex_id="ticketsteam-825@496249", ticket_url=ticket_url)
+    html = text(app.test_client().get(EV_URL))
+    links = re.findall(r'<a\b[^>]*\bdata-ya-session="ticketsteam-825@496249"[^>]*>', html)
+    assert links
+    for link in links:
+        assert f'href="{ticket_url or EV_URL}"' in link
+        assert ("data-ya-direct" in link) == bool(ticket_url)
+        assert ('target="_blank"' in link) == bool(ticket_url)
 
 
 def test_cookie_banner_only_with_metrika_for_visitors(app, admin):
