@@ -2,8 +2,11 @@
 import io
 import os
 
+import pytest
+
 from conftest import create_event, login, make_app, png, text
 
+from filarmonia import reset_site_data
 from filarmonia.models import db, Event, MediaItem, EventBadge, Setting
 
 RUTUBE_URL = "https://rutube.ru/video/" + "a1b2c3d4" * 4 + "/"
@@ -54,6 +57,97 @@ def test_badge_on_poster(app, admin):
     assert 'class="pin pin--brick"' in html and "Госуслуги Культура" in html
     # Два баннера в одном углу — в одном столбике, а не друг на друге
     assert html.count('class="pins pins--top-left"') == 1 and "Премьера" in html
+
+
+def _постер_на_публичной_странице(app):
+    response = app.test_client().get("/afisha/testovyy-koncert")
+    assert response.status_code == 200
+    page = text(response)
+    poster = page.split('class="event__posterwrap">', 1)[1].split('class="event__deal', 1)[0]
+    return poster, page
+
+
+@pytest.mark.parametrize(("enabled", "manual_url", "expected_url"), [
+    (True, "", "#pushkin-card"),
+    (True, "/info/pushkinskaya-karta", "/info/pushkinskaya-karta"),
+    (False, "", None),
+])
+def test_pushkin_poster_link(app, admin, enabled, manual_url, expected_url):
+    create_event(admin, show_pushkin="1" if enabled else "", poster=(png(), "afisha.png"))
+    admin.post(f"/admin/events/{event_id(app)}/badges", data={
+        "text": "Пушкинская карта", "style": "brick", "url": manual_url,
+    })
+
+    poster, page = _постер_на_публичной_странице(app)
+    assert ('id="pushkin-card"' in page) == enabled
+    assert poster.count("Пушкинская карта") == 1
+    if expected_url:
+        assert f'<a class="pin pin--brick" href="{expected_url}"' in poster
+    else:
+        assert 'href="#pushkin-card"' not in poster
+
+
+@pytest.mark.parametrize(("enabled", "has_poster"), [(True, True), (False, True), (True, False)])
+def test_pushkin_badge_with_default_terms(app, admin, enabled, has_poster):
+    with app.app_context():
+        Setting.set("pushkin_default", "<p>Общие условия оплаты для участников программы.</p>")
+        db.session.commit()
+    poster_fields = {"poster": (png(), "afisha.png")} if has_poster else {}
+    create_event(admin, show_pushkin="1" if enabled else "", pushkin_text="<p><br></p>", **poster_fields)
+
+    poster, page = _постер_на_публичной_странице(app)
+    expect_badge = enabled and has_poster
+    assert poster.count("Пушкинская карта") == int(expect_badge)
+    assert ('href="#pushkin-card"' in poster) == expect_badge
+    assert ('id="pushkin-card"' in page) == enabled
+    assert ("Общие условия оплаты для участников программы." in page) == enabled
+
+
+def test_автоплашка_льгот_рядом_с_ручным_баннером(app, admin):
+    """Общие льготы показываются на постере уже сохранённого события."""
+    create_event(admin, show_benefits="1", poster=(png(), "afisha.png"))
+    eid = event_id(app)
+    admin.post(f"/admin/events/{eid}/badges", data={
+        "text": "Пушкинская карта", "position": "top-left", "style": "brick",
+    })
+    with app.app_context():
+        Setting.set("benefits_default", "<p>Общие условия льгот для посетителей.</p>")
+        db.session.commit()
+    reset_site_data()
+
+    poster, page = _постер_на_публичной_странице(app)
+    assert poster.count("Есть льготы") == 1
+    assert 'href="#benefits"' in poster and 'id="benefits"' in page
+    assert "Пушкинская карта" in poster
+    assert "Общие условия льгот для посетителей." in page
+    with app.app_context():
+        assert [badge.text for badge in db.session.get(Event, eid).badges] == ["Пушкинская карта"]
+
+
+@pytest.mark.parametrize(("enabled", "has_poster"), [("1", False), ("", True)],
+                         ids=["без-постера", "льготы-выключены"])
+def test_плашка_льгот_требует_включённых_льгот_и_постера(app, admin, enabled, has_poster):
+    poster_fields = {"poster": (png(), "afisha.png")} if has_poster else {}
+    create_event(admin, show_benefits=enabled, **poster_fields)
+
+    poster, _ = _постер_на_публичной_странице(app)
+    assert "Есть льготы" not in poster
+
+
+@pytest.mark.parametrize("label", ["Есть льготы", "Льготы"])
+def test_ручная_плашка_льгот_сохраняет_оформление_без_дубля(app, admin, label):
+    create_event(admin, show_benefits="1", poster=(png(), "afisha.png"))
+    eid = event_id(app)
+    admin.post(f"/admin/events/{eid}/badges", data={
+        "text": label, "hint": "Справки о льготах в кассе", "url": "/info/pravila-posescheniya",
+        "position": "top-right", "style": "ink",
+    })
+
+    poster, _ = _постер_на_публичной_странице(app)
+    assert poster.count('class="pin pin--') == 1
+    assert 'class="pins pins--top-right"' in poster
+    assert 'class="pin pin--ink" href="/info/pravila-posescheniya"' in poster
+    assert label in poster and "Справки о льготах в кассе" in poster
 
 
 def test_media_photos_and_video(app, admin):

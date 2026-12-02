@@ -798,13 +798,8 @@ body.has-notices .to-top { bottom: calc(24px + var(--notices-h, 0px) + 12px); }
 .eventrow h3 a { color: var(--ink); }
 .eventrow__meta { color: var(--muted); font-size: .94rem; }
 .eventrow__when { color: var(--ink); font-weight: 600; margin: 10px 0 4px; }
-.eventrow__performers { font-size: .94rem; margin-bottom: 4px; max-width: 60ch; }
+.eventrow__performers { font-size: .94rem; margin-bottom: 4px; overflow-wrap: anywhere; }
 .eventrow__performers span { color: var(--muted); }
-/* Правка заказчика 2026-11-17: «Исполнители: …» — одной строкой с подписью.
-   На телефоне колонка узкая, там перенос остаётся (строка афиши складывается в столбик) */
-@media (min-width: 861px) {
-  .eventrow__performers { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-}
 .eventrow__side { text-align: right; min-width: 190px; }
 .eventrow__price { font-size: 1.35rem; font-weight: 700; margin-bottom: 12px; }
 .eventrow__price--text { font-size: 1rem; line-height: 1.3; max-width: 230px; margin-left: auto; }
@@ -851,6 +846,7 @@ html[data-theme] .eventrow__status--cancelled { border-style: double; border-wid
 .pin--gold { background: var(--gold); }
 .pin--ink { background: var(--ink); }
 .pin--light { background: #fff; color: var(--ink); }
+.pin--benefits { min-height: 44px; background: var(--gold-soft); color: var(--on-gold); }
 .pin__hint {
   position: absolute; left: 0; top: calc(100% + 8px); width: 260px; background: var(--paper);
   color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shadow); padding: 12px 14px;
@@ -900,7 +896,7 @@ html[data-theme] .event__status--cancelled { border-style: double; border-width:
 .block p:last-child { margin-bottom: 0; }
 .block--pushkin { border-left-color: var(--menu-bg); }
 /* Условия под описанием: Пушкинская карта и льготы рядом, на узком экране друг под другом */
-.event__terms .block { margin: 0; }
+.event__terms .block { margin: 0; scroll-margin-top: 84px; }
 .event__terms--pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px; align-items: start; }
 @media (max-width: 860px) { .event__terms--pair { grid-template-columns: 1fr; gap: 18px; } }
 
@@ -924,6 +920,7 @@ html[data-theme] .prose--draft > p:first-child { background: var(--paper); color
 .gallery-grid a { display: block; aspect-ratio: 4 / 3; overflow: hidden; background: var(--tint-deep); }
 .gallery-grid img { width: 100%; height: 100%; object-fit: cover; }
 .video-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
+.video-grid--event { grid-template-columns: minmax(0, 75%); overflow-wrap: anywhere; }
 .video-frame { position: relative; aspect-ratio: 16 / 9; background: #000; }
 .video-frame iframe, .video-frame video { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .video-grid--spaced { margin-bottom: 26px; }

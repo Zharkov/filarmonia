@@ -217,19 +217,14 @@
           <li><a href="{{ url_for('public.afisha') }}">Афиша</a></li>
           <li><a href="{{ url_for('public.collectives') }}">Коллективы и артисты</a></li>
           <li><a href="{{ url_for('public.news_list') }}">Новости</a></li>
-          <li><a href="{{ url_for('public.page', slug='pushkinskaya-karta') }}">Пушкинская карта</a></li>
-          <li><a href="{{ url_for('public.page', slug='lgotnoe-poseschenie') }}">Льготное посещение</a></li>
-          <li><a href="{{ url_for('public.page', slug='pravila-posescheniya') }}">Правила посещения</a></li>
+          {% for p in footer_links.viewer %}<li><a href="{{ url_for('public.page', slug=p.slug) }}">{{ p.title }}</a></li>{% endfor %}
         </ul>
       </div>
       <div>
         <h2>Учреждение</h2>
         <ul>
           <li><a href="{{ url_for('public.documents') }}">Документы</a></li>
-          <li><a href="{{ url_for('public.page', slug='protivodeystvie-korrupcii') }}">Противодействие коррупции</a></li>
-          <li><a href="{{ url_for('public.appeals') }}">Интернет-приёмная</a></li>
-          <li><a href="{{ url_for('public.page', slug='nezavisimaya-ocenka-kachestva') }}">Независимая оценка качества</a></li>
-          <li><a href="{{ url_for('public.page', slug='kontakty-i-shema-proezda') }}">Контакты и схема проезда</a></li>
+          {% for p in footer_links.institution %}<li><a href="{{ url_for('public.page', slug=p.slug) }}">{{ p.title }}</a></li>{% endfor %}
         </ul>
       </div>
       <div>
@@ -237,9 +232,7 @@
         <ul>
           <li><a href="https://www.gosuslugi.ru" rel="noopener" target="_blank">Госуслуги</a></li>
           <li><a href="https://bus.gov.ru" rel="noopener" target="_blank">bus.gov.ru</a></li>
-          <li><a href="{{ url_for('public.page', slug='politika-konfidencialnosti') }}">Политика конфиденциальности</a></li>
-          <li><a href="{{ url_for('public.page', slug='obrabotka-personalnyh-dannyh') }}">Обработка персональных данных</a></li>
-          {% for p in footer_pages %}<li><a href="{{ p.url }}">{{ p.title }}</a></li>{% endfor %}
+          {% for p in footer_links.required + footer_pages %}<li><a href="{{ url_for('public.page', slug=p.slug) }}">{{ p.title }}</a></li>{% endfor %}
         </ul>
       </div>
     </div>

@@ -386,6 +386,23 @@ def test_event_row_both_sources_no_duplicate(app, admin):
     assert "Пётр Сидоров" in row
 
 
+def test_афиша_показывает_длинный_список_исполнителей_целиком(app, admin):
+    """Последний исполнитель виден в афише, даже если список длиннее 220 символов."""
+    names = "; ".join([
+        "Смоленский русский народный оркестр имени В. П. Дубровского",
+        "Государственный академический русский концертный оркестр имени В. В. Андреева",
+        "Академический ансамбль песни и пляски имени А. В. Александрова",
+        "Молодёжный симфонический оркестр",
+        "Пётр Сидоров",
+    ])
+    assert len(names) > 220
+    create_event(admin, performers=f"<p>{names}</p>")
+
+    html = text(app.test_client().get("/afisha"))
+    row = html.split('class="eventrow__performers">', 1)[1].split("</div>", 1)[0]
+    assert names in row
+
+
 def test_event_row_no_performers_no_line(app, admin):
     create_event(admin)  # ни коллективов, ни текста исполнителей
     html = text(admin.get("/afisha"))

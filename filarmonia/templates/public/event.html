@@ -43,12 +43,31 @@
           </a>
         {% endif %}
 
+        {% set poster_badges = ev.badges %}
+        {% if ev.poster %}
+          {#- Ручная плашка сохраняет свои цвет, положение, ссылку и подсказку. -#}
+          {% set badge_labels = poster_badges | map(attribute='text') | map('trim') | map('lower') | list %}
+          {% if ev.show_pushkin and 'пушкинская карта' not in badge_labels %}
+            {% set poster_badges = poster_badges + [
+                {'text': 'Пушкинская карта', 'position': 'top-left', 'style': 'brick', 'url': '#pushkin-card', 'hint': ''}
+            ] %}
+          {% endif %}
+          {% if ev.show_benefits and 'есть льготы' not in badge_labels and 'льготы' not in badge_labels %}
+            {% set poster_badges = poster_badges + [
+                {'text': 'Есть льготы', 'position': 'bottom-left', 'style': 'benefits', 'url': '#benefits', 'hint': ''}
+            ] %}
+          {% endif %}
+        {% endif %}
         {#- Баннеры одного угла встают столбиком друг под другом, а не друг на друга -#}
-        {% for position, group in ev.badges | groupby('position') %}
+        {% for position, group in poster_badges | groupby('position') %}
           <div class="pins pins--{{ position }}">
             {% for b in group %}
-              {% if b.url %}
-                <a class="pin pin--{{ b.style }}" href="{{ b.url }}" rel="noopener">
+              {% set badge_url = b.url %}
+              {% if not badge_url and ev.show_pushkin and b.text | trim | lower == 'пушкинская карта' %}
+                {% set badge_url = '#pushkin-card' %}
+              {% endif %}
+              {% if badge_url %}
+                <a class="pin pin--{{ b.style }}" href="{{ badge_url }}" rel="noopener">
                   {{ b.text }}
                   {% if b.hint %}<span class="pin__hint">{{ b.hint }}</span>{% endif %}
                 </a>
@@ -131,7 +150,7 @@
         <section class="section section--inset">
           <h2>Фото и видео</h2>
           {% if videos %}
-            <div class="video-grid video-grid--spaced">
+            <div class="video-grid video-grid--spaced video-grid--event">
               {% for v in videos %}
                 <figure class="video-figure">
                   <div class="video-frame">
@@ -198,24 +217,26 @@
     </section>
   {% endif %}
 
-  {#- Условия: льготы и Пушкинская карта, рядом друг с другом. Текст льгот можно
-      не заполнять — подставится общий из «Настроек», как с Пушкинской картой -#}
-  {% set benefits_text = ev.benefits_text or settings.get('benefits_default', '<p>Льготные билеты приобретаются в кассе филармонии при предъявлении подтверждающего документа.</p>') %}
-  {% set show_benefits = ev.show_benefits and benefits_text %}
-  {% if show_benefits or ev.show_pushkin %}
+  {#- Редактор может сохранить пустой абзац. В таком случае используем общий текст льгот. -#}
+  {% set benefits_text = (ev.benefits_text | html_or_empty
+      or settings.get('benefits_default') | html_or_empty
+      or '<p>Льготные билеты приобретаются в кассе филармонии при предъявлении подтверждающего документа.</p>')
+      if ev.show_benefits else '' %}
+  {% if benefits_text or ev.show_pushkin %}
     <section class="section">
-      <div class="event__terms {{ 'event__terms--pair' if show_benefits and ev.show_pushkin }}">
-        {% if show_benefits %}
-          <div class="block">
+      <div class="event__terms {{ 'event__terms--pair' if benefits_text and ev.show_pushkin }}">
+        {% if benefits_text %}
+          <div class="block" id="benefits">
             <h2>Льготы</h2>
             {{ benefits_text | safe }}
           </div>
         {% endif %}
 
         {% if ev.show_pushkin %}
-          <div class="block block--pushkin">
+          <div class="block block--pushkin" id="pushkin-card">
             <h2>Оплата Пушкинской картой</h2>
-            {{ (ev.pushkin_text or settings.get('pushkin_default', '<p>Билет можно оплатить Пушкинской картой через приложение «Госуслуги Культура» или на сайте билетного оператора.</p>')) | safe }}
+            {{ (ev.pushkin_text | html_or_empty or settings.get('pushkin_default') | html_or_empty
+                or '<p>Билет можно оплатить Пушкинской картой через приложение «Госуслуги Культура» или на сайте билетного оператора.</p>') | safe }}
           </div>
         {% endif %}
       </div>

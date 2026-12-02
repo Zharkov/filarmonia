@@ -6,11 +6,12 @@ from types import SimpleNamespace
 from flask import Flask, render_template, g, request, session, url_for
 from flask_wtf.csrf import CSRFError
 from markupsafe import Markup
+from sqlalchemy import or_
 from sqlalchemy.orm import joinedload
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import build_config, INSECURE_SECRET_KEY
-from .models import db, Setting, MenuItem, User, Page
+from .models import db, Setting, MenuItem, User, Page, Redirect
 from . import schema, utils, web
 from .csrf_cookie import CookieCSRFProtect
 
@@ -22,6 +23,7 @@ JINJA_FILTERS = {
     "ru_month_short": utils.ru_month_short,
     "ru_duration": utils.ru_duration,
     "strip_tags": utils.strip_tags,
+    "html_or_empty": utils.html_or_empty,
     "map_point": utils.map_point,
     "plural": utils.plural,
     "compact": utils.compact,
@@ -57,7 +59,54 @@ BODY_LIMITS = {
 # сохранения в панели процесс, принявший правку, сбрасывает их сразу,
 # остальные процессы gunicorn — не позже чем через этот срок.
 SITE_DATA_TTL = 30
-_site_data = {"expires": 0.0, "settings": {}, "menu": [], "footer_pages": []}
+_site_data = {"expires": 0.0, "settings": {}, "menu": [], "footer_links": {}, "footer_pages": []}
+
+# Штатные ссылки остаются в своих колонках. Флаг show_in_footer добавляет
+# остальные страницы в колонку «Обязательные ссылки».
+FOOTER_PAGE_GROUPS = {
+    "viewer": ("pushkinskaya-karta", "lgotnoe-poseschenie", "pravila-posescheniya"),
+    "institution": ("protivodeystvie-korrupcii", "nezavisimaya-ocenka-kachestva", "kontakty-i-shema-proezda"),
+    "required": ("politika-konfidencialnosti", "obrabotka-personalnyh-dannyh"),
+}
+
+
+def _footer_links() -> tuple[dict, list]:
+    """Штатные и дополнительные ссылки на опубликованные страницы подвала."""
+    fixed_slugs = {slug for slugs in FOOTER_PAGE_GROUPS.values() for slug in slugs}
+    page_prefix = "/info/"
+    # При смене адреса страницы панель сохраняет перенаправление со старого
+    # адреса. Из перенаправлений берём только ссылки на страницы самого сайта.
+    redirects = {
+        old.removeprefix(page_prefix): new.removeprefix(page_prefix)
+        for old, new in Redirect.query.with_entities(Redirect.old_path, Redirect.new_url)
+        .filter(Redirect.old_path.in_([page_prefix + slug for slug in fixed_slugs]))
+        if new.startswith(page_prefix)
+    }
+    moved_slugs = [path.removeprefix(page_prefix) for path in web.MOVED_PAGES if path.startswith(page_prefix)]
+    pages = {
+        page.slug: page
+        for page in Page.query.with_entities(Page.slug, Page.title, Page.is_published, Page.show_in_footer)
+        .filter(
+            Page.slug.not_in(moved_slugs),
+            or_(Page.slug.in_(fixed_slugs | set(redirects.values())),
+                Page.is_published.is_(True) & Page.show_in_footer.is_(True)),
+        )
+        .order_by(Page.sort, Page.id)
+    }
+    groups = {}
+    used = set()
+    for group, slugs in FOOTER_PAGE_GROUPS.items():
+        links = groups[group] = []
+        for slug in slugs:
+            page = pages.get(slug) or pages.get(redirects.get(slug))
+            if page and page.is_published and page.slug not in used:
+                links.append(page)
+                used.add(page.slug)
+    extra = [
+        page for page in pages.values()
+        if page.is_published and page.show_in_footer and page.slug not in used
+    ]
+    return groups, extra
 
 
 def site_data() -> dict:
@@ -87,14 +136,10 @@ def site_data() -> dict:
             # (nav__item--aside), поэтому из общего меню убираем
             if item.title != "Независимая оценка качества"
         ]
-        footer_pages = [
-            SimpleNamespace(title=p.title, url=p.url)
-            for p in Page.query.filter_by(is_published=True, show_in_footer=True)
-            .order_by(Page.sort).all()
-        ]
+        footer_links, footer_pages = _footer_links()
         _site_data.update(
             settings={row.key: row.value for row in Setting.query.all()},
-            menu=menu, footer_pages=footer_pages, expires=time.time() + SITE_DATA_TTL,
+            menu=menu, footer_links=footer_links, footer_pages=footer_pages, expires=time.time() + SITE_DATA_TTL,
         )
     return _site_data
 
@@ -158,6 +203,7 @@ def create_app(**config_overrides) -> Flask:
             # запросом вместе с меню. Иначе адрес каждого пункта подгружался
             # отдельно: 14 лишних запросов к базе на каждой странице сайта.
             "main_menu": data["menu"],
+            "footer_links": data["footer_links"],
             "footer_pages": data["footer_pages"],
             "now": utils.now_msk(),
             "current_user": g.get("user"),

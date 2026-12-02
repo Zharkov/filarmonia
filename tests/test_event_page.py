@@ -1,6 +1,8 @@
 """Страница события: порядок блоков, бесплатный концерт, стрелки каруселей."""
 import re
 
+import pytest
+
 from conftest import create_event, png, text
 
 from filarmonia import reset_site_data, utils
@@ -79,6 +81,34 @@ def test_event_media_and_description_inside_event(app, admin):
         assert html.index(mark) > end, mark
     # Блок «Условия» тоже полной шириной (вне правой колонки)
     assert "event__terms" not in html[start:end]
+
+
+def test_все_видео_события_в_увеличенной_сетке(app, admin):
+    """Несколько роликов получают ту же раскладку, что и одиночный ролик."""
+    create_event(admin, show_media="1")
+    with app.app_context():
+        event_id = Event.query.filter_by(slug="testovyy-koncert").one().id
+
+    for number, title in enumerate(("Первый ролик", "Второй ролик"), start=1):
+        video_id = f"{number:032x}"
+        admin.post("/admin/media/add", data={
+            "owner": "event",
+            "owner_id": str(event_id),
+            "kind": "video",
+            "url": f"https://rutube.ru/video/{video_id}/",
+            "title": title,
+        })
+
+    html = text(app.test_client().get("/afisha/testovyy-koncert"))
+    start, end = _event_block(html)
+    media = re.search(
+        r'<div class="[^"]*\bvideo-grid--event\b[^"]*">(.*?)</figure>\s*</div>',
+        html[start:end],
+        re.S,
+    )
+    assert media
+    assert media[1].count('class="video-frame"') == 2
+    assert "Первый ролик" in media[1] and "Второй ролик" in media[1]
 
 
 def test_free_event_label(app, admin):
@@ -163,6 +193,35 @@ def test_benefits_common_text_follows_setting(app, admin):
         db.session.commit()
     reset_site_data()
     assert "Общий текст льгот из настроек." in text(admin.get(SLUG_EV))
+
+
+@pytest.mark.parametrize("empty_html", ["<p><br></p>", "<p>&nbsp;</p><p>&nbsp;</p>"])
+def test_пустая_разметка_льгот_события_заменяется_общим_текстом(app, admin, empty_html):
+    create_event(admin, show_benefits="1")
+    common_text = "<p><strong>Общие условия льгот</strong> из настроек.</p>"
+    with app.app_context():
+        # Сохранённые ранее карточки могут содержать пустые абзацы редактора.
+        Event.query.filter_by(slug="testovyy-koncert").one().benefits_text = empty_html
+        Setting.set("benefits_default", common_text)
+        db.session.commit()
+    reset_site_data()
+
+    response = app.test_client().get(SLUG_EV)
+    assert response.status_code == 200
+    assert re.search(r"<h2>Льготы</h2>\s*" + re.escape(common_text), text(response))
+
+
+def test_пустая_общая_настройка_льгот_заменяется_встроенным_текстом(app, admin):
+    create_event(admin, show_benefits="1")
+    with app.app_context():
+        Setting.set("benefits_default", "<p><br></p><p>&nbsp;</p>")
+        db.session.commit()
+    reset_site_data()
+
+    response = app.test_client().get(SLUG_EV)
+    assert response.status_code == 200
+    assert "<h2>Льготы</h2>" in text(response)
+    assert "Льготные билеты приобретаются в кассе филармонии" in text(response)
 
 
 def test_benefits_block_hidden_when_flag_off(app, admin):

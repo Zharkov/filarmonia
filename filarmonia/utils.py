@@ -508,6 +508,14 @@ def clean_html(html: str) -> str:
     ).strip()
 
 
+def html_or_empty(html: str | None) -> str:
+    """Возвращает исходную разметку, если редактор оставил текст, картинку, таблицу или разделитель."""
+    if not html:
+        return ""
+    content = nh3.clean(html, tags={"img", "table", "hr"})
+    return html if re.search(r"[^\s\u200b\ufeff]", htmllib.unescape(content)) else ""
+
+
 _TAG_RE = re.compile(r"(<[^>]+>)")
 
 
@@ -910,9 +918,9 @@ def plural(number, one: str, few: str, many: str) -> str:
 BLOCK_CLOSE = re.compile(r"</\s*(?:p|h[1-6]|li|div|tr|blockquote|section|article)\s*>|<\s*br\s*/?\s*>", re.I)
 
 
-def strip_tags(html: str, limit: int = 200) -> str:
+def strip_tags(html: str, limit: int | None = 200) -> str:
     """Текст без разметки для описаний. Между блоками (абзацы, заголовки, пункты списка)
-    ставится точка, чтобы «О концерте» и следующий за ним абзац не склеивались в одну фразу."""
+    ставится точка, чтобы соседние фразы не склеивались. При limit=None текст возвращается целиком."""
     marked = BLOCK_CLOSE.sub(" ", html or "")
     parts = (re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", part)).strip()
              for part in marked.split(" "))
@@ -925,7 +933,9 @@ def strip_tags(html: str, limit: int = 200) -> str:
     # Сущности («&amp;», «&nbsp;») — в обычные знаки, иначе в описание попадёт «&amp;amp;».
     # Разметку после этого не вырезаем; вывод экранируется шаблоном (autoescape, tojson).
     text = " ".join(htmllib.unescape(text).split())
-    return text[:limit] + ("…" if len(text) > limit else "")
+    if limit is not None and len(text) > limit:
+        return text[:limit] + "…"
+    return text
 
 
 def compact(value):

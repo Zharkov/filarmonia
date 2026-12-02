@@ -147,7 +147,7 @@
       // На тач-устройстве подсказку у баннера-ссылки иначе не прочитать:
       // hover там нет, а касание сразу уводит по ссылке. Первое касание
       // раскрывает подсказку, второе переходит.
-      if (pin.tagName === "A" && (canHover || open)) return;
+      if (pin.tagName === "A" && (canHover || open || !pin.querySelector(".pin__hint"))) return;
       e.preventDefault();
       e.stopPropagation();
       document.querySelectorAll(".pin.is-open").forEach(function (p) { p.classList.remove("is-open"); });

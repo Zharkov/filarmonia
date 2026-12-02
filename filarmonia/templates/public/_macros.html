@@ -152,10 +152,8 @@ src="{{ url }}"{% set variants = url | srcset(tag) %}{% if variants %} srcset="{
     <div class="eventrow__when">
       {{ ev.starts_at | ru_date }} · {{ ev.starts_at | ru_weekday }} · {{ ev.starts_at.strftime('%H:%M') }}
     </div>
-    {#- Исполнители: коллективы (галочки) + текст поля, без дублей, через performers_html.
-        strip_tags — в компактной строке афиши ссылки на коллективы не нужны (есть «Подробнее»),
-        plain-текст гарантирует одну строку без переносов абзацев. -#}
-    {% set performers_line = ev | performers_html | strip_tags(220) %}
+    {#- В афише показываем имена целиком простым текстом. Ссылки на коллективы доступны на странице события. -#}
+    {% set performers_line = ev | performers_html | strip_tags(none) %}
     {% if performers_line %}
       <div class="eventrow__performers"><span>Исполнители:</span> {{ performers_line }}</div>
     {% endif %}
